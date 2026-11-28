@@ -415,7 +415,7 @@ These can be passed via `**kwargs`:
 |---|---|---|---|
 | `merge` | bool | — | Join list values into a single string |
 | `merge_string` | str | `' '` | Separator when merging list values. Markup; the parts are escaped unless marked safe |
-| `m2m_field` | str or callable | — | Attribute or method name on M2M related objects to display, or a callable given each related object that returns what to display |
+| `m2m_field` | str or callable | — | Attribute or method name on M2M related objects to display, or a callable given each related object that returns what to display; an object it returns `None` for gets no badge, and with none left the row shows `default`. **Since 1.9.4** for a callable: an older version fails with `TypeError: attribute name must be string` |
 | `query_filter` | dict | — | Filter for M2M querysets |
 
 ---

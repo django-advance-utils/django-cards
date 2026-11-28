@@ -2604,8 +2604,10 @@ class CardBase:
             query_filter (dict, optional): Optional filter applied to the query results.
             m2m_field (str or callable, optional): Name of an attribute or method on each related object to
                                        display, or a callable given each related object that returns what to
-                                       display (for a name worked out for the whole set at once). If not set, the
-                                       related object is stringified.
+                                       display (for a name worked out for the whole set at once). An object the
+                                       callable returns None for gets no badge, as one without the named
+                                       attribute gets none; with no badge left, the row shows `default`. If not
+                                       set, the related object is stringified.
             html_barge (str, optional): HTML snippet for wrapping each item (default is a Bootstrap badge).
                                         Use `%1%` as a placeholder for the rendered value. The
                                         snippet is markup; the value put in it is escaped unless
@@ -2648,7 +2650,9 @@ class CardBase:
                 value = result
                 html += html_barge.replace('%1%', escape_value(value))
             elif callable(m2m_field):
-                html += html_barge.replace('%1%', escape_value(m2m_field(result)))
+                value = m2m_field(result)
+                if value is not None:
+                    html += html_barge.replace('%1%', escape_value(value))
             else:
                 if hasattr(result, m2m_field):
                     value = getattr(result, m2m_field)
