@@ -343,6 +343,22 @@ class TestManyToManyBadges(_RenderEverywhere, TestCase):
                 self.assertIn('Timber &amp; Board', html)
                 self.assertEqual(len([s for s in page.find('span') if 'badge' in s.get('class', '')]), 2, html)
 
+    def test_a_callable_names_each_badge_and_is_escaped(self):
+        company = Company.objects.create(name='Company')
+        company.sectors.add(Sector.objects.create(name='Retail'), Sector.objects.create(name='Wholesale'))
+        names = {sector.pk: f'{sector.name} {PAYLOAD}' for sector in company.sectors.all()}
+
+        def build(card):
+            card.add_rows({'field': 'sectors', 'm2m_field': lambda sector: names[sector.pk]})
+
+        for key, html in self.render_everywhere(build, details_object=company).items():
+            with self.subTest(pack=key[0], template=key[1]):
+                page = _Page(html)
+                self.assertEqual(page.find('img'), [], html)
+                self.assertIn(f'Retail {ESCAPED_PAYLOAD}', html)
+                self.assertIn(f'Wholesale {ESCAPED_PAYLOAD}', html)
+                self.assertEqual(len([s for s in page.find('span') if 'badge' in s.get('class', '')]), 2, html)
+
     def test_no_badges_reads_as_the_default(self):
         company = Company.objects.create(name='Company')
         for key, html in self.render_everywhere(lambda card: card.add_rows('sectors'), details_object=company).items():
