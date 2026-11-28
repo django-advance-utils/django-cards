@@ -34,6 +34,13 @@ var PanelLayout = (function() {
     }
 
     function _setFullHeight(layout) {
+        // The layout is measured at its natural height, and that takes the height away from every
+        // panel inside it for a moment. A panel that scrolls -- a table scrolled down its rows --
+        // then has nothing left to scroll, so the browser puts it back at its top, and it stays
+        // there once the height is set again. That happened on every window resize, and on the
+        // load event of a page whose images arrived after the reader had started scrolling. So the
+        // scroll positions inside the layout are kept across the measurement.
+        var scrolled = _scrollPositions(layout);
         layout.style.height = '';
         var rect = layout.getBoundingClientRect();
         var minHeight = parseInt(layout.getAttribute('data-min-height'), 10) || 400;
@@ -46,6 +53,26 @@ var PanelLayout = (function() {
         var height = window.innerHeight - rect.top - bottom;
         if (height < minHeight) height = minHeight;
         layout.style.height = height + 'px';
+        _restoreScrollPositions(scrolled);
+    }
+
+    // Every element inside root that is scrolled away from its start, with how far.
+    function _scrollPositions(root) {
+        var kept = [];
+        var nodes = root.querySelectorAll('*');
+        for (var i = 0; i < nodes.length; i++) {
+            if (nodes[i].scrollTop || nodes[i].scrollLeft) {
+                kept.push([nodes[i], nodes[i].scrollTop, nodes[i].scrollLeft]);
+            }
+        }
+        return kept;
+    }
+
+    function _restoreScrollPositions(kept) {
+        for (var i = 0; i < kept.length; i++) {
+            kept[i][0].scrollTop = kept[i][1];
+            kept[i][0].scrollLeft = kept[i][2];
+        }
     }
 
     // The height of the page below the layout. Read from the body's own box rather than from
