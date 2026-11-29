@@ -57,14 +57,28 @@ var PanelLayout = (function() {
     }
 
     // Every element inside root that is scrolled away from its start, with how far.
+    //
+    // Only the elements that have scrolled are looked at, not every element in the layout: this
+    // runs on every resize, and a panel holding a table of a thousand rows has thousands of
+    // elements. A capture listener on the layout notes each one as it scrolls (scroll does not
+    // bubble, but it is captured). The first call is at init, before anything in the layout can
+    // have scrolled, so attaching the listener then misses nothing.
     function _scrollPositions(root) {
-        var kept = [];
-        var nodes = root.querySelectorAll('*');
-        for (var i = 0; i < nodes.length; i++) {
-            if (nodes[i].scrollTop || nodes[i].scrollLeft) {
-                kept.push([nodes[i], nodes[i].scrollTop, nodes[i].scrollLeft]);
-            }
+        var scrolled = root._panelLayoutScrolled;
+        if (!scrolled) {
+            scrolled = root._panelLayoutScrolled = new Set();
+            root.addEventListener('scroll', function(event) {
+                if (event.target !== root) scrolled.add(event.target);
+            }, true);
         }
+        var kept = [];
+        scrolled.forEach(function(node) {
+            if (!root.contains(node) || !(node.scrollTop || node.scrollLeft)) {
+                scrolled.delete(node);
+            } else {
+                kept.push([node, node.scrollTop, node.scrollLeft]);
+            }
+        });
         return kept;
     }
 
