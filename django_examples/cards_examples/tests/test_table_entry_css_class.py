@@ -26,22 +26,34 @@ def _table_card():
 
 
 class TableEntryCssClassTests(SimpleTestCase):
-    def render_under_each_pack(self, **entry):
+    def assert_each_pack(self, pattern, absent=None, **entry):
+        """Render the entry in a table card under each pack, and assert on it inside that pack's ``subTest``:
+        a failure is reported against its pack, and the other pack is still checked."""
         for pack in PACKS:
             with self.subTest(pack=pack), override_settings(DJANGO_CARDS_TEMPLATE_PACK=pack):
                 card = _table_card()
                 card.add_entry(**entry)
-                yield card.render()
+                html = card.render()
+                self.assertRegex(html, pattern)
+                if absent is not None:
+                    self.assertNotIn(absent, html)
 
     def test_a_placeholder_is_drawn_muted(self):
-        for html in self.render_under_each_pack(value='', label='Width', default='Not set', placeholder=True):
-            self.assertRegex(html, r'<td class="[^"]*\btext-muted\b[^"]*"[^>]*>\s*Not set')
+        self.assert_each_pack(
+            r'<td class="[^"]*\btext-muted\b[^"]*"[^>]*>\s*Not set',
+            value='',
+            label='Width',
+            default='Not set',
+            placeholder=True,
+        )
 
     def test_an_entry_css_class_reaches_the_value_cell(self):
-        for html in self.render_under_each_pack(value='12', label='Depth', entry_css_class='text-right'):
-            self.assertRegex(html, r'<td class="[^"]*\btext-right\b[^"]*"[^>]*>\s*12')
+        self.assert_each_pack(
+            r'<td class="[^"]*\btext-right\b[^"]*"[^>]*>\s*12',
+            value='12',
+            label='Depth',
+            entry_css_class='text-right',
+        )
 
     def test_a_value_without_one_is_drawn_as_before(self):
-        for html in self.render_under_each_pack(value='12', label='Depth'):
-            self.assertRegex(html, r'<td class="[^"]*"[^>]*>\s*12')
-            self.assertNotIn('text-muted', html)
+        self.assert_each_pack(r'<td class="[^"]*"[^>]*>\s*12', absent='text-muted', value='12', label='Depth')
