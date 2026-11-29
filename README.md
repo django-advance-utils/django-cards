@@ -334,7 +334,7 @@ card.add_entry(value=False, label='Verified', boolean_icon=True)
 | `number_format` | bool/int | `None` | `True` for comma-separated integers, int for decimal places |
 | `truncate` | int | `None` | Max characters before truncation with ellipsis (full text in tooltip) |
 | `timestamp` | bool | `False` | Display as "X ago" with full datetime in tooltip |
-| `placeholder` | str/bool | `None` | Muted/italic placeholder when value is empty (in a `table` card too, since 1.9.5) |
+| `placeholder` | str/bool | `None` | Muted/italic placeholder when value is empty (in a `table` card too, since 1.9.6) |
 
 ```python
 card.add_entry(value=1234567,     label='Population', number_format=True)    # "1,234,567"
@@ -401,7 +401,7 @@ card.add_entry(value=1500, label='Revenue', old_value=1200, number_format=True, 
 |---|---|---|---|
 | `row_style` | str | `None` | Named row style defined via `add_row_style()` |
 | `separator` | bool | `False` | Render an `<hr>` separator before this entry |
-| `entry_css_class` | str | `None` | CSS class for the value element: the entry in the default layout, the value cell in a `table` card (since 1.9.5; a `table` card dropped it before) |
+| `entry_css_class` | str | `None` | CSS class for the value element: the entry in the default layout, the value cell in a `table` card (since 1.9.6; a `table` card dropped it before) |
 | `css_class` | str | `None` | CSS class for the row container |
 | `html_override` | str | `None` | Custom HTML — use `%1%` as value placeholder. The HTML is used as it is; the value is escaped unless marked safe |
 | `value_method` | callable | `None` | Transform the value before rendering |
