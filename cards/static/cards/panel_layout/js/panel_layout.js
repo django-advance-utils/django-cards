@@ -34,6 +34,13 @@ var PanelLayout = (function() {
     }
 
     function _setFullHeight(layout) {
+        // The layout is measured at its natural height, and that takes the height away from every
+        // panel inside it for a moment. A panel that scrolls -- a table scrolled down its rows --
+        // then has nothing left to scroll, so the browser puts it back at its top, and it stays
+        // there once the height is set again. That happened on every window resize, and on the
+        // load event of a page whose images arrived after the reader had started scrolling. So the
+        // scroll positions inside the layout are kept across the measurement.
+        var scrolled = _scrollPositions(layout);
         layout.style.height = '';
         var rect = layout.getBoundingClientRect();
         var minHeight = parseInt(layout.getAttribute('data-min-height'), 10) || 400;
@@ -46,6 +53,40 @@ var PanelLayout = (function() {
         var height = window.innerHeight - rect.top - bottom;
         if (height < minHeight) height = minHeight;
         layout.style.height = height + 'px';
+        _restoreScrollPositions(scrolled);
+    }
+
+    // Every element inside root that is scrolled away from its start, with how far.
+    //
+    // Only the elements that have scrolled are looked at, not every element in the layout: this
+    // runs on every resize, and a panel holding a table of a thousand rows has thousands of
+    // elements. A capture listener on the layout notes each one as it scrolls (scroll does not
+    // bubble, but it is captured). The first call is at init, before anything in the layout can
+    // have scrolled, so attaching the listener then misses nothing.
+    function _scrollPositions(root) {
+        var scrolled = root._panelLayoutScrolled;
+        if (!scrolled) {
+            scrolled = root._panelLayoutScrolled = new Set();
+            root.addEventListener('scroll', function(event) {
+                if (event.target !== root) scrolled.add(event.target);
+            }, true);
+        }
+        var kept = [];
+        scrolled.forEach(function(node) {
+            if (!root.contains(node) || !(node.scrollTop || node.scrollLeft)) {
+                scrolled.delete(node);
+            } else {
+                kept.push([node, node.scrollTop, node.scrollLeft]);
+            }
+        });
+        return kept;
+    }
+
+    function _restoreScrollPositions(kept) {
+        for (var i = 0; i < kept.length; i++) {
+            kept[i][0].scrollTop = kept[i][1];
+            kept[i][0].scrollLeft = kept[i][2];
+        }
     }
 
     // The height of the page below the layout. Read from the body's own box rather than from
