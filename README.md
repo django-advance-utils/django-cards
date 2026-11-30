@@ -334,7 +334,7 @@ card.add_entry(value=False, label='Verified', boolean_icon=True)
 | `number_format` | bool/int | `None` | `True` for comma-separated integers, int for decimal places |
 | `truncate` | int | `None` | Max characters before truncation with ellipsis (full text in tooltip) |
 | `timestamp` | bool | `False` | Display as "X ago" with full datetime in tooltip |
-| `placeholder` | str/bool | `None` | Muted/italic placeholder when value is empty (in a `table` card too, since 1.9.6) |
+| `placeholder` | str/bool | `None` | Muted/italic placeholder when value is empty (in a `table` card too, since 1.9.6; on an empty many-to-many row too, since 1.9.7) |
 
 ```python
 card.add_entry(value=1234567,     label='Population', number_format=True)    # "1,234,567"

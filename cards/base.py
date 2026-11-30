@@ -2773,9 +2773,13 @@ class CardBase:
                                        row_style=row_style,
                                        **kwargs)
         elif hasattr(value, 'through'):
+            # ``placeholder`` reaches the row the badges are drawn into, so an empty relation's
+            # ``default`` is drawn muted as an empty scalar's is. Left in this method's own
+            # arguments, it never got there, and the fallback looked like a value.
             return self._add_many_to_many_field(label=label,
                                                 query=value,
                                                 default=default,
+                                                placeholder=placeholder,
                                                 html_override=html_override,
                                                 entry_css_class=entry_css_class,
                                                 css_class=entry_css_class,
