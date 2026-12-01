@@ -957,6 +957,15 @@ def setup_datatable_cards(self):
                   datatable_model=Status)
 ```
 
+### Refreshing a row
+
+A page repaints one row of a datatable card without a reload by posting `{row: 'refresh'}` with the row's id
+(ajax_helpers' `refresh_row` does when called without `data`), and many rows with `{row: 'refresh_many'}`. The
+row is read from the query the card's table was drawn from, and sent as the page gets the table's other rows:
+with django-advanced-datatables 2.1.0 or later, through its `get_page_array`, so a table that escapes its cells
+(`DATATABLES_ESCAPE_CELLS`, or the table's `escape_cells`) has a refreshed row escaped too. An earlier release
+sends the row as the columns read it, as before.
+
 ---
 
 ## AJAX Reload
