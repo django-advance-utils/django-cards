@@ -8,8 +8,13 @@ When there is nothing to repaint -- no row number, a table the view does not bui
 has gone or been filtered out since -- it answers ``null`` rather than a 500, and the row waits
 for the next reload. A table whose filter is a ``Q`` is narrowed to the row too: the table's own
 ``refresh_row_command`` writes the id into its filter as a dict key, which a ``Q`` cannot take.
+
+The row is sent as the page gets the table's other rows (``page_rows``): through
+django-advanced-datatables' ``get_page_array`` (2.1.0 and later), which escapes a cell's text where the
+table escapes its cells, or ``get_table_array`` on an earlier release.
 """
 import json
+from types import SimpleNamespace
 
 from ajax_helpers.mixins import AjaxHelpers
 from django.db.models import Q
@@ -17,12 +22,13 @@ from django.test import RequestFactory, TestCase
 from django.views.generic import TemplateView
 
 from cards.base import CARD_TYPE_DATATABLE
-from cards.standard import CardMixin
+from cards.standard import CardMixin, page_rows
 from cards_examples.models import Company
 
 
 class _TableView(AjaxHelpers, CardMixin, TemplateView):
     table_filter = None
+    escape_cells = None
 
     def setup_datatable_cards(self):
         self.add_card(card_name='companies', group_type=CARD_TYPE_DATATABLE, datatable_model=Company)
@@ -32,6 +38,8 @@ class _TableView(AjaxHelpers, CardMixin, TemplateView):
         table.add_columns('id', 'name')
         if self.table_filter is not None:
             table.filter = self.table_filter
+        if self.escape_cells is not None:
+            table.escape_cells = self.escape_cells
 
     def setup_table_others(self, table, details_object):
         table.add_columns('id', 'name', 'number')
@@ -105,6 +113,21 @@ class TestRowRefresh(TestCase):
         command, = _refresh(OwnQuery, table_id='companies', row_no=f'i{self.copper.pk}')
         self.assertEqual(command['data'], [self.copper.pk, 'Copper'])
 
+    def test_the_row_is_sent_as_the_page_gets_it(self):
+        """A table escaping its cells has its refreshed row escaped too, as it has every other row it sends."""
+        class Escaping(_TableView):
+            escape_cells = True
+
+        view = Escaping()
+        view.request = RequestFactory().post('/')
+        view.setup_datatable_cards()
+        if not hasattr(view.tables['companies'], 'get_page_array'):
+            self.skipTest('django-advanced-datatables before 2.1.0 has no page rows')
+        typed = Company.objects.create(name='<b>Zinc</b>')
+
+        command, = _refresh(Escaping, table_id='companies', row_no=f'i{typed.pk}')
+        self.assertEqual(command['data'], [typed.pk, '&lt;b&gt;Zinc&lt;/b&gt;'])
+
     def test_nothing_to_repaint_answers_null(self):
         gone = Company.objects.create(name='Gone')
         gone_pk = gone.pk
@@ -120,3 +143,18 @@ class TestRowRefresh(TestCase):
         for name, kwargs in cases.items():
             with self.subTest(name):
                 self.assertEqual(_refresh(**kwargs), [{'function': 'null'}])
+
+
+class TestPageRows(TestCase):
+    """``page_rows`` sends a table's ``get_page_array`` where it has one, else its ``get_table_array``."""
+
+    def test_a_table_with_page_rows_sends_them(self):
+        table = SimpleNamespace(
+            get_page_array=lambda request, results: ['page', request, results],
+            get_table_array=lambda request, results: ['table', request, results],
+        )
+        self.assertEqual(page_rows(table, 'request', 'results'), ['page', 'request', 'results'])
+
+    def test_a_table_from_before_2_1_0_sends_its_table_rows(self):
+        table = SimpleNamespace(get_table_array=lambda request, results: ['table', request, results])
+        self.assertEqual(page_rows(table, 'request', 'results'), ['table', 'request', 'results'])

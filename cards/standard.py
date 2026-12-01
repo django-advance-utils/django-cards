@@ -25,6 +25,18 @@ class CardPostError(Exception):
         return self.value
 
 
+def page_rows(table, request, results):
+    """The rows ``results`` gives ``table``, as the page gets them.
+
+    django-advanced-datatables 2.1.0 and later send the page ``get_page_array``: the same rows, with each cell's text
+    escaped when the table escapes its cells (``DATATABLES_ESCAPE_CELLS``, or the table's ``escape_cells``), unless
+    it is marked safe. An earlier release has only ``get_table_array``, and its rows reach the page as they always
+    did.
+    """
+    page_array = getattr(table, 'get_page_array', None)
+    return page_array(request, results) if page_array is not None else table.get_table_array(request, results)
+
+
 def _derived_show_header(title, kwargs):
     """Whether a card that derives `show_header` rather than being told it should draw a header.
 
@@ -1248,7 +1260,8 @@ class CardMixin:
         The rows are read from the same query the page's table is: the view's
         ``get_<table_id>_query`` where it has one, as a ``datatable_data`` load uses, otherwise the
         table's own. That query is narrowed to the one row, so the table's filters still apply and
-        a row they leave out is not served because it was asked for.
+        a row they leave out is not served because it was asked for. The row is sent as the page
+        gets the table's other rows (``page_rows``): escaped, where the table escapes its cells.
 
         Answers ``null`` rather than raising when there is nothing to repaint: no ``row_no``,
         a table this view does not build, a table with no id column, or a row that is no longer
@@ -1288,7 +1301,7 @@ class CardMixin:
                 query = getattr(self, field_query)(table, **view_kwargs)
             else:
                 query = table.get_query(**view_kwargs)
-            rows = table.get_table_array(self.request, query.filter(**{id_column.field: int(row_no[1:])}))
+            rows = page_rows(table, self.request, query.filter(**{id_column.field: int(row_no[1:])}))
         finally:
             table.max_records = max_records
         if not rows:
