@@ -1669,3 +1669,40 @@ details[open] > .django-card__feed-summary .django-card__feed-text::before {
     white-space: nowrap;
     border: 0;
 }
+
+/* A datatable card's pivot filter, beside its table (standard/datatable.html, show_pivot_table).
+ *
+ * The filter floats at the width of its panel and the card takes the rest of the line. A float is
+ * sized by its content, and not every filter panel has a width of its own: one drawn as floated
+ * options is as wide as all of them end to end. So the float is capped at the share of the line the
+ * filter had as a Bootstrap column (a half from sm, five twelfths from md, a third from lg, a sixth
+ * from xl). A panel narrower than its share leaves no empty strip beside it, and no filter is wider
+ * than it was as a column. Below sm nothing floats and the filter has the line.
+ */
+.django-card__pivot-filter {
+    max-width: 100%;
+}
+
+@media (min-width: 576px) {
+    .django-card__pivot-filter {
+        max-width: 50%;
+    }
+}
+
+@media (min-width: 768px) {
+    .django-card__pivot-filter {
+        max-width: 41.666667%;
+    }
+}
+
+@media (min-width: 992px) {
+    .django-card__pivot-filter {
+        max-width: 33.333333%;
+    }
+}
+
+@media (min-width: 1200px) {
+    .django-card__pivot-filter {
+        max-width: 16.666667%;
+    }
+}
