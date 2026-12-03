@@ -1,13 +1,13 @@
 {% load datatable_tags django_cards_tags %}
 
     {% if show_pivot_table %}
-            <div class="{% if pivot_filter_class %}{{ pivot_filter_class }}{% else %}col-12 col-sm-6 col-md-5 col-lg-4 col-xl-2 float-left{% endif %}">
+            <div class="{% if pivot_filter_class %}{{ pivot_filter_class }}{% else %}float-sm-left mw-100 pr-3{% endif %}">
                 <div class="jms-card">
                     {% filter_control card.extra_card_info.datatable %}
                 </div>
             </div>
     {% endif %}
-    <div class="{{ card_css_class }}{% if show_pivot_table %} {% if pivot_table_class %}{{ pivot_table_class }}{% else %}col-12 col-sm-6 col-md-7 col-lg-8 col-xl-10 float-left{% endif %}{% endif %}" id="{{ card.code }}_card" {% if card_css_style %}style="{{ card_css_style }}"{% endif %} data-title="">
+    <div class="{{ card_css_class }}{% if show_pivot_table %}{% if pivot_table_class %} {{ pivot_table_class }}{% endif %}{% endif %}" id="{{ card.code }}_card" {% if card_css_style %}style="{{ card_css_style }}"{% endif %} data-title="">
         {% if show_header %}
         <div class="card-header {{ card.header_css_class }}">
             <div class="d-flex align-items-center">
