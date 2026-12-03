@@ -3722,7 +3722,9 @@ class CardBase:
         # Straight to the pack's copy where the flat name is cards' own forwarder; see
         # cards.packs.resolve_template.
         html = render_to_string(resolve_template(template, self.request), context)
-        if self.border or self.requires_card_css:
+        # A pivot filter left to the default classes is capped by cards.css (.django-card__pivot-filter).
+        pivot_filter_default = context.get('show_pivot_table') and not context.get('pivot_filter_class')
+        if self.border or self.requires_card_css or pivot_filter_default:
             html = card_css_once(self.request) + html
         return mark_safe(html)
 

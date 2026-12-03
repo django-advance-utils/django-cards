@@ -1,7 +1,7 @@
 {% load datatable_tags django_cards_tags %}
 
     {% if show_pivot_table %}
-            <div class="{% if pivot_filter_class %}{{ pivot_filter_class }}{% else %}float-sm-start mw-100 pe-3{% endif %}">
+            <div class="{% if pivot_filter_class %}{{ pivot_filter_class }}{% else %}django-card__pivot-filter float-sm-start pe-3{% endif %}">
                 <div class="jms-card">
                     {% filter_control card.extra_card_info.datatable %}
                 </div>
