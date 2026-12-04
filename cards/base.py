@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from ajax_helpers.html_include import pip_version
 from ajax_helpers.utils import random_string
+from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
 from django.template.loader import render_to_string
 from django.templatetags.static import static
@@ -1965,11 +1966,16 @@ class CardBase:
             given = kwargs.get('treegrid_min_width')
             extra_info['treegrid_min_width'] = '600px' if given is None else given
             extra_info['treegrid_min_width_given'] = given is not None
-            # 'cell' (the default) lights the cell under the pointer, the cue for a grid edited in
-            # place; 'row' lights the row, for one read a row at a time -- an editable cell in it
-            # (it carries the pencil) keeps the cell cue as well.
-            hover = kwargs.get('treegrid_hover') or 'cell'
-            if hover not in ('cell', 'row'):
+            # 'cell' lights the cell under the pointer, the cue for a grid edited in place; 'row'
+            # lights the row, for one read a row at a time -- an editable cell in it (it carries
+            # the pencil) keeps the cell cue as well. A grid that names neither takes the project's
+            # DJANGO_CARDS_TREEGRID_HOVER, and 'cell' without one.
+            hover = kwargs.get('treegrid_hover')
+            if not hover:
+                hover = getattr(settings, 'DJANGO_CARDS_TREEGRID_HOVER', None) or 'cell'
+                if hover not in ('cell', 'row'):
+                    raise ValueError(f"DJANGO_CARDS_TREEGRID_HOVER is 'cell' or 'row'; got {hover!r}")
+            elif hover not in ('cell', 'row'):
                 raise ValueError(f"treegrid_hover is 'cell' or 'row'; got {hover!r}")
             extra_info['treegrid_hover'] = hover
 
