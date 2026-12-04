@@ -2277,7 +2277,7 @@ class OrgTreeView(CardMixin, TemplateView):
 | `treegrid_data_url` | str | `''` | URL for a separate data endpoint (GET with `?parent=` param) |
 | `treegrid_static_data` | list | `None` | Inline static tree data (no AJAX) |
 | `treegrid_read_only` | bool | `True` | Disable inline editing |
-| `treegrid_hover` | str | `'cell'` | `'cell'` lights the cell under the pointer (for a grid edited in place); `'row'` lights the row (for one read a row at a time), an editable cell keeping a cue of its own on top |
+| `treegrid_hover` | str | `None` | `'cell'` lights the cell under the pointer (for a grid edited in place); `'row'` lights the row (for one read a row at a time), an editable cell keeping a cue of its own on top. Left as `None` it is the `DJANGO_CARDS_TREEGRID_HOVER` setting, or `'cell'` without one (**since 1.9.10**; before, `'cell'` always) |
 | `treegrid_min_width` | str | `None` | The table's minimum width. Left as None: 600px, or 100% in a panel layout region or tab (directly; not inside a layout or group card there), which can be dragged narrower; `''` sets no floor. **Since 1.9.0** a treegrid in a region with no width of its own no longer keeps the 600px floor: pass `treegrid_min_width='600px'` to keep it |
 | `treegrid_height` | str | `'600px'` | CSS max-height of the scrollable table area |
 | `treegrid_indentation` | int | `20` | Pixels of indentation per tree level |
@@ -2307,6 +2307,16 @@ class OrgTreeView(CardMixin, TemplateView):
 | `treegrid_page_size` | int | `50` | Rows per page when `treegrid_pagination=True` |
 | `column_search` | bool | `False` | Alias for `treegrid_show_column_filters` (card-level parameter) |
 | `**kwargs` | | | Additional parameters passed to `add_card()` (e.g. `collapsed`, `menu`, `footer`) |
+
+A project whose grids are mostly read rather than edited can light the row on every treegrid
+that does not say otherwise:
+
+```python
+DJANGO_CARDS_TREEGRID_HOVER = 'row'
+```
+
+An editable cell keeps a deeper cue of its own in a row-hover grid, so a grid edited in place
+still shows which cell will take the edit. A grid can still ask for `treegrid_hover='cell'`.
 
 ### Column Definitions
 

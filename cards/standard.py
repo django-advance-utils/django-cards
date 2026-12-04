@@ -866,7 +866,7 @@ class CardMixin:
                           treegrid_nowrap: bool = False,
                           treegrid_current_node: str = '',
                           treegrid_min_width: str = None,
-                          treegrid_hover: str = 'cell',
+                          treegrid_hover: str = None,
                           **kwargs) -> CardBase:
         """
         Adds a treegrid card using Fancytree for hierarchical data display.
@@ -929,9 +929,10 @@ class CardMixin:
             treegrid_min_width (str): Minimum width for the treegrid table. Left as None it is
                 600px, or 100% for a treegrid placed in a panel layout region or tab, which can be
                 dragged narrower than 600px. '' sets no floor at all.
-            treegrid_hover (str): 'cell' (the default) lights the cell under the pointer, the
-                cue for a grid edited in place; 'row' lights the whole row, for one read a row
-                at a time (an editable cell in it keeps the cell cue too).
+            treegrid_hover (str): 'cell' lights the cell under the pointer, the cue for a grid
+                edited in place; 'row' lights the whole row, for one read a row at a time (an
+                editable cell in it keeps the cell cue too). Left as None it is the project's
+                DJANGO_CARDS_TREEGRID_HOVER setting, or 'cell' without one.
             **kwargs: Additional keyword arguments passed to `add_card`.
 
         Returns:

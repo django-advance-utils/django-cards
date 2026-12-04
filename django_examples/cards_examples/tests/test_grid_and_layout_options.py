@@ -6,7 +6,8 @@
   treegrid in a region or tab with no ``treegrid_min_width`` of its own now takes 100%.
 * **``treegrid_hover='row'``** lights the whole row, for a grid read a row at a time; the default
   ``'cell'`` lights the cell, the cue for a grid edited in place. An editable cell in a row-hover
-  grid keeps the cell cue too.
+  grid keeps the cell cue too. ``DJANGO_CARDS_TREEGRID_HOVER`` sets the default for a grid that
+  names neither.
 * **``add_panel_layout(scroll_cards=True)``**: the lone card of a region or tab fills it and
   scrolls its own body, so a card longer than the window keeps its header and tab bar in view.
 """
@@ -96,6 +97,31 @@ class TestRowHover(SimpleTestCase):
 
     def test_none_is_the_default(self):
         self.assertNotIn('treegrid--row-hover', _table(_grid(_view(), treegrid_hover=None).render())['class'])
+
+    def test_the_setting_sets_the_default(self):
+        """A project of read grids lights the row everywhere; a grid edited in place can still ask for the cell."""
+        for pack in PACKS:
+            with override_settings(DJANGO_CARDS_TEMPLATE_PACK=pack, DJANGO_CARDS_TREEGRID_HOVER='row'):
+                with self.subTest(pack=pack):
+                    view = _view()
+                    self.assertIn('treegrid--row-hover', _table(_grid(view).render())['class'].split())
+                    unset = _grid(view, name='unset', treegrid_hover=None)
+                    self.assertIn('treegrid--row-hover', _table(unset.render(), 'unset')['class'].split())
+                    cells = _grid(view, name='cells', treegrid_hover='cell')
+                    self.assertNotIn('treegrid--row-hover', _table(cells.render(), 'cells')['class'])
+
+    def test_the_setting_as_cell_is_the_old_default(self):
+        with override_settings(DJANGO_CARDS_TREEGRID_HOVER='cell'):
+            self.assertEqual(_grid(_view()).extra_card_info['treegrid_hover'], 'cell')
+        with override_settings(DJANGO_CARDS_TREEGRID_HOVER=None):
+            self.assertEqual(_grid(_view()).extra_card_info['treegrid_hover'], 'cell')
+
+    def test_a_bad_setting_is_refused_by_name(self):
+        with override_settings(DJANGO_CARDS_TREEGRID_HOVER='rows'):
+            with self.assertRaisesMessage(ValueError, "DJANGO_CARDS_TREEGRID_HOVER is 'cell' or 'row'"):
+                _grid(_view())
+            # a grid that names its own is not judged by the setting
+            self.assertEqual(_grid(_view(), treegrid_hover='row').extra_card_info['treegrid_hover'], 'row')
 
     def test_anything_else_is_refused(self):
         with self.assertRaisesMessage(ValueError, "'cell' or 'row'"):
