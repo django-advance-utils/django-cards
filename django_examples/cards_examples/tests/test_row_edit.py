@@ -37,8 +37,10 @@ class _TableView(AjaxHelpers, CardMixin, TemplateView):
         self.add_card(card_name='others', group_type=CARD_TYPE_DATATABLE, datatable_model=Company)
 
     def setup_table_companies(self, table, details_object):
-        table.add_columns('id', 'name', 'number')
+        # Before the columns, as a page sets it: a column draws its input only when it is built
+        # with its name already in edit_fields.
         table.edit_fields = ['name']
+        table.add_columns('id', 'name', 'number')
         if self.table_filter is not None:
             table.filter = self.table_filter
         if self.max_records is not None:
@@ -166,3 +168,82 @@ class TestRowEdit(TestCase):
         command, = _edit(_view(table_filter=Q(name__startswith='B')), self.brass, 1, 'Copper')
         self.assertUnchanged(self.brass, 'Copper', '7')
         self.assertEqual(command['function'], 'null')
+
+    def test_the_editable_column_is_drawn_with_an_input(self):
+        """The test table is one a page could edit: `name` has its input, the others none."""
+        view = _view()
+        view.setup_datatable_cards()
+        inputs = [column.column_name for column in view.tables['companies'].columns
+                  if 'input_html' in column.options]
+        self.assertEqual(inputs, ['name'])
+
+    def test_a_table_id_that_is_not_a_string_is_not_found(self):
+        for table_id in (['companies'], {'id': 'companies'}):
+            with self.subTest(table_id=table_id), self.assertRaises(Http404):
+                _edit(_view(), self.brass, 1, 'Bronze', table_id=table_id)
+        self.assertUnchanged(self.brass, 'Brass', '7')
+
+    def test_a_refresh_of_a_table_id_that_is_not_a_string_answers_null(self):
+        response = _view().row_refresh(table_id=['companies'], row_no=f'i{self.brass.pk}')
+        self.assertEqual(json.loads(response.content)[0]['function'], 'null')
+
+
+class _ListQueryView(_TableView):
+    """Hands the page its rows as a list, leaving out a company the table itself would show."""
+
+    def get_companies_query(self, table, **kwargs):
+        return [row for row in table.get_query(**kwargs) if row['name'] != 'Copper']
+
+
+class _SlicedQueryView(_TableView):
+    """Hands the page a sliced queryset."""
+
+    def get_companies_query(self, table, **kwargs):
+        return table.get_query(**kwargs).order_by('name')[:1]
+
+
+class _CombinedQueryView(_TableView):
+    """Hands the page a combined queryset, which cannot be filtered."""
+
+    def get_companies_query(self, table, **kwargs):
+        query = table.get_query(**kwargs)
+        return query.filter(active=True).union(query.filter(number='8'))
+
+
+class TestRowEditWithTheViewsRows(TestCase):
+    """A view's `get_<table_id>_query` may hand over its rows in a form that cannot be narrowed:
+    the row is then looked for among them by its id."""
+
+    def setUp(self):
+        self.brass = Company.objects.create(name='Brass', number='7', active=True)
+        self.copper = Company.objects.create(name='Copper', number='8')
+
+    def assertUnchanged(self, company, name, number):
+        company.refresh_from_db()
+        self.assertEqual((company.name, company.number), (name, number))
+
+    def test_rows_handed_over_as_a_list(self):
+        command, = _edit(_view(_ListQueryView), self.brass, 1, 'Bronze')
+        self.assertEqual(command['function'], 'refresh_row')
+        self.assertEqual(command['data'], [self.brass.pk, 'Bronze', '7'])
+        with self.assertRaises(Http404):
+            _edit(_view(_ListQueryView), self.copper, 1, 'Bronze')
+        self.assertUnchanged(self.copper, 'Copper', '8')
+
+    def test_rows_handed_over_as_a_sliced_queryset(self):
+        command, = _edit(_view(_SlicedQueryView), self.brass, 1, 'Bronze')
+        self.assertEqual(command['data'], [self.brass.pk, 'Bronze', '7'])
+        with self.assertRaises(Http404):
+            _edit(_view(_SlicedQueryView), self.copper, 1, 'Bronze')
+        self.assertUnchanged(self.copper, 'Copper', '8')
+
+    def test_rows_handed_over_as_a_combined_queryset(self):
+        command, = _edit(_view(_CombinedQueryView), self.copper, 1, 'Bronze')
+        self.assertEqual(command['data'], [self.copper.pk, 'Bronze', '8'])
+
+    def test_a_refresh_reads_rows_handed_over_as_a_list(self):
+        response = _view(_ListQueryView).row_refresh(table_id='companies', row_no=f'i{self.brass.pk}')
+        command, = json.loads(response.content)
+        self.assertEqual(command['data'], [self.brass.pk, 'Brass', '7'])
+        response = _view(_ListQueryView).row_refresh(table_id='companies', row_no=f'i{self.copper.pk}')
+        self.assertEqual(json.loads(response.content)[0]['function'], 'null')

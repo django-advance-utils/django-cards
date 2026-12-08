@@ -5,6 +5,7 @@ import json
 
 from ajax_helpers.utils import is_ajax
 from django.core.exceptions import PermissionDenied
+from django.db.models import QuerySet
 from django.http import Http404, HttpResponse, JsonResponse
 from django.template.loader import render_to_string
 
@@ -1251,7 +1252,7 @@ class CardMixin:
         """
         self.setup_datatable_cards()
         table_id = kwargs.get('table_id')
-        table = self.tables.get(table_id)
+        table = self.table_named(table_id)
         if table is None:
             raise Http404('No such table')
         changed = (kwargs.get('changed') or [None])[0]
@@ -1286,9 +1287,14 @@ class CardMixin:
             return False
         max_records, table.max_records = table.max_records, None
         try:
-            return self.page_table_query(table_id, table).filter(pk=int(row_no[1:])).exists()
+            rows = self.page_table_rows(table_id, table, int(row_no[1:]), field='pk')
+            return rows.exists() if isinstance(rows, QuerySet) else bool(rows)
         finally:
             table.max_records = max_records
+
+    def table_named(self, table_id):
+        """The view's table with this id, or None: an id from the page may be anything, a list included."""
+        return self.tables.get(table_id) if isinstance(table_id, str) else None
 
     def row_refresh(self, **kwargs):
         """
@@ -1326,7 +1332,7 @@ class CardMixin:
             return self.command_response('null')
         self.setup_datatable_cards()
         table_id = kwargs.get('table_id') or next(iter(self.tables), None)
-        table = self.tables.get(table_id)
+        table = self.table_named(table_id)
         if table is None:
             return self.command_response('null')
         return self.refresh_row_reply(table_id, table, row_no, seq=kwargs.get('seq'))
@@ -1344,6 +1350,28 @@ class CardMixin:
             return getattr(self, field_query)(table, **view_kwargs)
         return table.get_query(**view_kwargs)
 
+    def page_table_rows(self, table_id, table, value, field=None):
+        """The rows of ``page_table_query`` whose ``field`` (the table's id column's field, unless
+        given) is ``value``.
+
+        An unsliced queryset is narrowed to them. Anything else the view's query hook hands over
+        -- a list it made of the rows, a sliced or combined queryset -- cannot be narrowed, so its
+        rows are searched by the table's id column, and rows collapsed into aggregates, which have
+        no id, hold none. A table with no id column holds none either. Call it with the table's
+        ``max_records`` off.
+        """
+        query = self.page_table_query(table_id, table)
+        id_column = table.setup_column_id()
+        if isinstance(query, QuerySet) and not query.query.is_sliced and not query.query.combinator:
+            if field is None:
+                if id_column is None:
+                    return query.none()
+                field = id_column.field
+            return query.filter(**{field: value})
+        if id_column is None:
+            return []
+        return [row for row in query if isinstance(row, dict) and row.get(id_column.field) == value]
+
     def refresh_row_reply(self, table_id, table, row_no, seq=None):
         """The ``refresh_row`` command for one row of a table ``setup_datatable_cards`` built, as
         ``row_refresh`` describes it, or a ``null`` command when there is no row to send.
@@ -1358,8 +1386,7 @@ class CardMixin:
         # filter is a Q -- and skips a view's `get_<table_id>_query`.
         max_records, table.max_records = table.max_records, None
         try:
-            query = self.page_table_query(table_id, table)
-            rows = page_rows(table, self.request, query.filter(**{id_column.field: int(row_no[1:])}))
+            rows = page_rows(table, self.request, self.page_table_rows(table_id, table, int(row_no[1:])))
         finally:
             table.max_records = max_records
         if not rows:
@@ -1401,7 +1428,7 @@ class CardMixin:
         table_id = kwargs.get('table_id') or next(iter(self.tables), None)
         if table_id is None:
             return self.command_response('null')
-        table = self.tables.get(table_id)
+        table = self.table_named(table_id)
         if table is None:
             command = {'function': 'refresh_rows', 'table_id': table_id, 'rows': {}}
         else:
