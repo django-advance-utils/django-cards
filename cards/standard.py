@@ -1438,8 +1438,13 @@ class CardMixin:
         return JsonResponse([command], safe=False)
 
     def datatable_sort(self, **kwargs):
+        """Saves the order an ordered datatable card was dragged into: the ``{datatable: 'sort'}``
+        command. A ``table_id`` that is not one of the view's cards with a table is not found."""
         self.setup_datatable_cards()
-        card = self.cards.get(kwargs.get('table_id', ''))
+        table_id = kwargs.get('table_id')
+        card = self.cards.get(table_id) if isinstance(table_id, str) else None
+        if card is None or card.extra_card_info.get('datatable') is None:
+            raise Http404('No such table')
         card.datatable_sort(**kwargs)
 
         return self.command_response('null')

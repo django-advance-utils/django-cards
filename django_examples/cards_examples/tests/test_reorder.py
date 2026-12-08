@@ -1,0 +1,130 @@
+"""A drag saves the order of rows a card shows: an ordered datatable card's ``{datatable: 'sort'}``,
+and a reorderable card list's ``save_list_order`` button.
+
+Both take ``[position, pk]`` pairs from the page. They used to write the order field of every pk
+the post named, so a post could reorder any row of the model: one the table's filters, the view's
+``get_<table_id>_query`` or the list's ``get_list_entries`` leave out. A pair naming such a row is
+now skipped, and the rows shown are saved as before. A payload that cannot be read writes nothing.
+"""
+from ajax_helpers.mixins import AjaxHelpers
+from django.db.models import Q
+from django.http import Http404
+from django.test import RequestFactory, TestCase
+from django.views.generic import TemplateView
+
+from cards.base import CARD_TYPE_ORDERED_DATATABLE
+from cards.card_list.main import CardList
+from cards.standard import CardMixin
+from cards_examples.models import Status
+
+
+class _OrderedView(AjaxHelpers, CardMixin, TemplateView):
+    table_filter = None
+
+    def setup_datatable_cards(self):
+        self.add_card('statuses', group_type=CARD_TYPE_ORDERED_DATATABLE, datatable_model=Status)
+
+    def setup_table_statuses(self, table, details_object):
+        table.add_columns('id', 'name')
+        if self.table_filter is not None:
+            table.filter = self.table_filter
+
+
+class _QueryView(_OrderedView):
+    """Leaves out a status the table itself would show."""
+
+    def get_statuses_query(self, table, **kwargs):
+        return table.get_query(**kwargs).exclude(name='Closed')
+
+
+class _ListQueryView(_OrderedView):
+    """Hands the page its rows as a list."""
+
+    def get_statuses_query(self, table, **kwargs):
+        return [row for row in table.get_query(**kwargs) if row['name'] != 'Closed']
+
+
+def _view(view_cls=_OrderedView, **attrs):
+    view = view_cls()
+    view.request = RequestFactory().post('/')
+    view.kwargs = {}
+    for name, value in attrs.items():
+        setattr(view, name, value)
+    return view
+
+
+class _StatusList(CardList):
+    model = Status
+
+    def get_list_entries(self):
+        return Status.objects.exclude(name='Closed')
+
+
+class TestOrderedCardSort(TestCase):
+
+    def setUp(self):
+        self.open, self.held, self.closed = (Status.objects.create(name=name, order=order)
+                                             for name, order in (('Open', 1), ('Held', 2), ('Closed', 3)))
+
+    def orders(self):
+        return dict(Status.objects.values_list('name', 'order'))
+
+    def test_a_drag_of_the_rows_the_table_shows_is_saved(self):
+        _view().datatable_sort(table_id='statuses', sort=[[1, self.held.pk], [2, self.open.pk], [3, self.closed.pk]])
+        self.assertEqual(self.orders(), {'Held': 1, 'Open': 2, 'Closed': 3})
+
+    def test_a_row_the_tables_filter_leaves_out_is_not_written(self):
+        for table_filter in ({'name__in': ['Open', 'Held']}, Q(name__in=['Open', 'Held'])):
+            with self.subTest(table_filter=table_filter):
+                _view(table_filter=table_filter).datatable_sort(
+                    table_id='statuses', sort=[[9, self.closed.pk], [1, self.held.pk], [2, self.open.pk]])
+                self.assertEqual(self.orders()['Closed'], 3)
+                self.assertEqual((self.orders()['Held'], self.orders()['Open']), (1, 2))
+
+    def test_a_row_the_views_query_leaves_out_is_not_written(self):
+        for view_cls in (_QueryView, _ListQueryView):
+            with self.subTest(view=view_cls.__name__):
+                _view(view_cls).datatable_sort(table_id='statuses', sort=[[9, self.closed.pk], [5, self.open.pk]])
+                self.assertEqual(self.orders()['Closed'], 3)
+                self.assertEqual(self.orders()['Open'], 5)
+
+    def test_a_payload_that_cannot_be_read_writes_nothing(self):
+        for sort in (None, 'x', [[1]], [[1, 'not-a-pk']], [['first', self.open.pk]], [[-1, self.open.pk]]):
+            with self.subTest(sort=sort):
+                _view().datatable_sort(table_id='statuses', sort=sort)
+                self.assertEqual(self.orders(), {'Open': 1, 'Held': 2, 'Closed': 3})
+
+    def test_a_table_the_view_does_not_build_is_not_found(self):
+        for table_id in ('missing', None, ['statuses']):
+            with self.subTest(table_id=table_id), self.assertRaises(Http404):
+                _view().datatable_sort(table_id=table_id, sort=[[9, self.open.pk]])
+        self.assertEqual(self.orders(), {'Open': 1, 'Held': 2, 'Closed': 3})
+
+
+class TestCardListOrder(TestCase):
+
+    def setUp(self):
+        self.open, self.held, self.closed = (Status.objects.create(name=name, order=order)
+                                             for name, order in (('Open', 1), ('Held', 2), ('Closed', 3)))
+
+    def orders(self):
+        return dict(Status.objects.values_list('name', 'order'))
+
+    def save_order(self, sort):
+        view = _StatusList()
+        view.request = RequestFactory().post('/')
+        return view.button_save_list_order(sort=sort)
+
+    def test_a_drag_of_the_lists_entries_is_saved(self):
+        self.save_order([[1, self.held.pk], [2, self.open.pk]])
+        self.assertEqual(self.orders(), {'Held': 1, 'Open': 2, 'Closed': 3})
+
+    def test_a_row_the_list_leaves_out_is_not_written(self):
+        self.save_order([[0, self.closed.pk], [1, self.held.pk], [2, self.open.pk]])
+        self.assertEqual(self.orders(), {'Held': 1, 'Open': 2, 'Closed': 3})
+
+    def test_a_payload_that_cannot_be_read_writes_nothing(self):
+        for sort in (None, [[1]], [[1, 'not-a-pk']]):
+            with self.subTest(sort=sort):
+                self.save_order(sort)
+                self.assertEqual(self.orders(), {'Open': 1, 'Held': 2, 'Closed': 3})
