@@ -36,11 +36,15 @@ def sort_data_within(model, sort_data, rows):
 
     The pks come from the page, so a drag is kept to the rows it was shown: ``rows`` is a queryset of ``model``,
     narrowed to the posted pks in the database, or anything else that gives the shown rows (instances, or dicts with
-    a ``pk``). A payload whose pairs or pks cannot be read is dropped whole, and ``reorder`` writes nothing for it.
+    a ``pk``). A payload whose pairs, positions or pks cannot be read, or that has a negative position, is dropped
+    whole, so ``reorder`` writes nothing for it whichever django-advanced-datatables release is installed: before
+    2.0 ``reorder`` checked no position and saved row by row, so a bad one was written up to the failure.
     """
     try:
-        pairs = [(position, model._meta.pk.to_python(pk)) for position, pk in sort_data or ()]
+        pairs = [(int(position), model._meta.pk.to_python(pk)) for position, pk in sort_data or ()]
     except (TypeError, ValueError, OverflowError, ValidationError):
+        return []
+    if any(position < 0 for position, _ in pairs):
         return []
     if isinstance(rows, QuerySet) and not rows.query.is_sliced and not rows.query.combinator:
         shown = set(rows.filter(pk__in={pk for _, pk in pairs}).values_list('pk', flat=True))
@@ -3342,8 +3346,9 @@ class CardBase:
         Behavior:
             - Keeps the pairs to rows the card's table shows (``table_rows``): the ids come from the
               page, so a row the table's filters or the view's query hook leave out is not written.
-            - Saves, through django-advanced-datatables' ``reorder``, each row whose order changed,
-              in one transaction. A payload it cannot read writes nothing.
+            - Saves, through django-advanced-datatables' ``reorder``, each row whose order changed
+              (in one transaction from its 2.0 release). A payload whose positions or ids cannot be
+              read writes nothing (``sort_data_within``).
 
         Notes:
             - Requires `self.extra_card_info['order_field']` to be set (e.g. 'order').

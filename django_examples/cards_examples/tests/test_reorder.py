@@ -128,3 +128,32 @@ class TestCardListOrder(TestCase):
             with self.subTest(sort=sort):
                 self.save_order(sort)
                 self.assertEqual(self.orders(), {'Open': 1, 'Held': 2, 'Closed': 3})
+
+    def test_a_list_of_entries_keeps_the_drag_to_them(self):
+        """`get_list_entries` may give a list (or a sliced or combined queryset), which is searched
+        by pk rather than narrowed."""
+        for entries in (lambda: list(Status.objects.exclude(name='Closed')),
+                        lambda: Status.objects.exclude(name='Closed').order_by('pk')[:5]):
+            with self.subTest(entries=entries):
+                view = _StatusList()
+                view.request = RequestFactory().post('/')
+                view.get_list_entries = entries
+                view.button_save_list_order(sort=[[0, self.closed.pk], [5, self.open.pk]])
+                self.assertEqual(self.orders()['Closed'], 3)
+                self.assertEqual(self.orders()['Open'], 5)
+
+    def test_a_bad_position_writes_nothing(self):
+        for sort in ([[5, self.held.pk], [-1, self.open.pk]], [[5, self.held.pk], ['first', self.open.pk]],
+                     [[None, self.open.pk]]):
+            with self.subTest(sort=sort):
+                self.save_order(sort)
+                self.assertEqual(self.orders(), {'Open': 1, 'Held': 2, 'Closed': 3})
+
+
+class TestRowCommands(TestCase):
+
+    def test_the_only_row_commands_are_the_row_handlers(self):
+        """AjaxHelpers answers ``{row: '<name>'}`` with the view's ``row_<name>``, so no helper
+        takes the prefix."""
+        self.assertEqual({name for name in dir(CardMixin) if name.startswith('row_')},
+                         {'row_edit', 'row_refresh', 'row_refresh_many'})
