@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from ajax_helpers.html_include import pip_version
 from ajax_helpers.utils import random_string
 from django.conf import settings
-from django.core.exceptions import FieldDoesNotExist
+from django.core.exceptions import FieldDoesNotExist, ValidationError
+from django.db.models import QuerySet
 from django.template.loader import render_to_string
 from django.templatetags.static import static
 from django.utils.functional import Promise
@@ -23,11 +24,46 @@ from django.utils.text import slugify
 from django_datatables.columns import ColumnBase
 from django_datatables.datatables import DatatableTable
 from django_datatables.plugins.reorder import Reorder
-from django_datatables.reorder_datatable import OrderedDatatable
+from django_datatables.reorder_datatable import OrderedDatatable, reorder
 from django_menus.menu import HtmlMenu
 
 from cards.packs import pack_class, resolve_template
 from cards.render_scope import emit_once, get_render_scope
+
+
+def _pk_value(model, pk):
+    """``pk`` as the model's primary key field reads it, or None where it cannot be read."""
+    try:
+        return model._meta.pk.to_python(pk)
+    except (TypeError, ValueError, OverflowError, ValidationError):
+        return None
+
+
+def sort_data_within(model, sort_data, rows):
+    """``sort_data`` -- the ``[position, pk]`` pairs a drag posts -- less any pair naming a row outside ``rows``.
+
+    The pks come from the page, so a drag is kept to the rows it was shown: ``rows`` is a queryset of ``model``,
+    narrowed to the posted pks in the database, or anything else that gives the shown rows (instances, or dicts with
+    a ``pk``), searched here with each pk read as the model's primary key field reads it.
+
+    A payload whose pairs, positions or pks cannot be read, or that has a negative position, is dropped whole, so
+    ``reorder`` writes nothing for it whichever django-advanced-datatables release is installed: 1.0.13's ``reorder``
+    checked no position, and 1.0.14's let a negative one through, each saving row by row, so a bad one was written up
+    to the failure. A position too large for the order field is still passed on, and fails at the save: from 1.0.15
+    that save is rolled back whole, while earlier releases keep the rows saved before it.
+    """
+    try:
+        pairs = [(int(position), model._meta.pk.to_python(pk)) for position, pk in sort_data or ()]
+    except (TypeError, ValueError, OverflowError, ValidationError):
+        return []
+    if any(position < 0 for position, _ in pairs):
+        return []
+    if isinstance(rows, QuerySet) and not rows.query.is_sliced and not rows.query.combinator:
+        shown = set(rows.filter(pk__in={pk for _, pk in pairs}).values_list('pk', flat=True))
+    else:
+        shown = {_pk_value(model, row.get('pk') if isinstance(row, dict) else getattr(row, 'pk', None))
+                 for row in rows} - {None}
+    return [[position, pk] for position, pk in pairs if pk in shown]
 
 
 def json_for_script(value):
@@ -3321,24 +3357,45 @@ class CardBase:
             ]
 
         Behavior:
-            - Fetches current `order_field` values for the specified IDs.
-            - Compares current values to the desired new order.
-            - Updates and saves objects where the order has changed.
+            - Keeps the pairs to rows the card's table shows (``table_rows``): the ids come from the
+              page, so a row the table's filters or the view's query hook leave out is not written.
+            - Saves, through django-advanced-datatables' ``reorder``, each row whose order changed
+              (in one transaction from its 1.0.15 release). A payload whose positions or ids cannot be
+              read writes nothing (``sort_data_within``).
 
         Notes:
             - Requires `self.extra_card_info['order_field']` to be set (e.g. 'order').
             - `self.extra_card_info['datatable_model']` must be the model class for the table.
             - Minimizes writes by only updating rows where the order actually differs.
         """
-        order_field = self.extra_card_info['order_field']
-        ids = [x[1] for x in kwargs['sort']]
-        current_sort = dict(self.extra_card_info['datatable_model'].objects.filter(id__in=ids).
-                            values_list('id', order_field))
-        for s in kwargs['sort']:
-            if current_sort.get(s[1]) != s[0]:
-                o = self.extra_card_info['datatable_model'].objects.get(id=s[1])
-                setattr(o, order_field, s[0])
-                o.save()
+        model = self.extra_card_info['datatable_model']
+        reorder(model, self.extra_card_info['order_field'],
+                sort_data_within(model, kwargs.get('sort'), self.table_rows()))
+
+    def table_rows(self):
+        """The rows of the card's table the page shows: a queryset of its model where the rows are an unsliced
+        queryset, otherwise ``{'pk': ...}`` for each row, for ``sort_data_within`` to search.
+
+        Read as a row edit reads them: the view's ``page_table_query`` (its ``get_<code>_query`` hook) where it has
+        one, otherwise the table's own query, with ``max_records`` off. A card with no table shows no rows.
+        """
+        model = self.extra_card_info['datatable_model']
+        table = self.extra_card_info.get('datatable')
+        if table is None:
+            return model.objects.none()
+        max_records, table.max_records = table.max_records, None
+        try:
+            page_table_query = getattr(self.view, 'page_table_query', None)
+            query = page_table_query(self.code, table) if page_table_query else table.get_query()
+        finally:
+            table.max_records = max_records
+        if isinstance(query, QuerySet) and not query.query.is_sliced and not query.query.combinator:
+            return model.objects.filter(pk__in=query.values('pk'))
+        id_column = table.setup_column_id()
+        key = id_column.field if id_column is not None else 'pk'
+        # Searched by sort_data_within, not sent back to the database: one statement naming every row's key runs past
+        # the database's limit on parameters for a long list.
+        return [{'pk': row[key]} for row in query if isinstance(row, dict) and row.get(key) is not None]
 
     @staticmethod
     def label_from_field(field, field_type):

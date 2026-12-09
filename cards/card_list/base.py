@@ -4,7 +4,7 @@ from django.shortcuts import get_object_or_404
 from django.template.loader import render_to_string
 from django_datatables.reorder_datatable import reorder
 
-from cards.base import CARD_TYPE_STANDARD, CardBase, CARD_TYPE_HTML
+from cards.base import CARD_TYPE_STANDARD, CardBase, CARD_TYPE_HTML, sort_data_within
 from cards.packs import pack_class
 
 
@@ -436,5 +436,9 @@ class CardListBaseMixin:
         return []
 
     def button_save_list_order(self, **kwargs):
-        reorder(model=self.model, order_field=self.order_field, sort_data=kwargs['sort'])
+        """Saves the order the list was dragged into. The pks come from the page, so only the list's
+        own entries (``get_list_entries``) are written; any other pk is skipped."""
+        entries = self.get_list_entries() if hasattr(self, 'get_list_entries') else self.model.objects.none()
+        reorder(model=self.model, order_field=self.order_field,
+                sort_data=sort_data_within(self.model, kwargs.get('sort'), entries))
         return self.command_response('null')

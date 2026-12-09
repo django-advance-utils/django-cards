@@ -4,7 +4,9 @@ import copy
 import json
 
 from ajax_helpers.utils import is_ajax
-from django.http import HttpResponse, JsonResponse
+from django.core.exceptions import PermissionDenied
+from django.db.models import QuerySet
+from django.http import Http404, HttpResponse, JsonResponse
 from django.template.loader import render_to_string
 
 from cards.base import CardBase, CARD_TYPE_HTML, CARD_TYPE_CARD_LAYOUT, CARD_TYPE_STANDARD, CARD_TYPE_CARD_MESSAGE, CARD_TYPE_LINKED_DATATABLES, CARD_TYPE_ACCORDION, CARD_TYPE_PANEL_LAYOUT, CARD_TYPE_IFRAME, CARD_TYPE_TREEGRID, CARD_TYPE_RAIL
@@ -1226,27 +1228,73 @@ class CardMixin:
 
     def row_edit(self, **kwargs):
         """
-        Updates a single row in a datatable with edited values received via AJAX.
+        Saves a cell edited in place: the ``{row: 'edit'}`` command.
 
-        Looks up the row by ID, applies the changes using the appropriate column's alter logic,
-        and returns the refreshed row HTML.
+        The table, the column's index and the row's id all come from the page, so each is checked
+        against the table as ``setup_datatable_cards`` builds it before a row is read. Only a column
+        the table made editable (``edit_fields``) is saved: every column has ``alter_object``, and
+        only those are drawn with an input. And only on a row the table's query gives, read as
+        ``row_refresh`` reads it (the view's ``get_<table_id>_query`` where it has one, otherwise the
+        table's own, with its filters). Any other column is refused (``PermissionDenied``); any
+        other row, a malformed row id, or a table the view does not build is not found
+        (``Http404``).
+
+        The table's ``setup_table_<id>`` hook is not run a second time: ``setup_datatable_cards``
+        ran it, and a second run would add every column again. The row comes back as
+        ``row_refresh`` sends it, or as ``null`` when the edit took it out of the table.
 
         Args:
-           **kwargs: Must include 'row_data', 'table_id', 'row_no', and 'changed' field index.
+           **kwargs: ``row_data`` (the row as JSON), ``table_id``, ``row_no`` (e.g. ``'i12'``),
+               and ``changed`` (a list whose first entry is the edited column's index).
 
         Returns:
-           str: Rendered HTML for the updated row.
+           JsonResponse: A ``refresh_row`` command for the row.
         """
-        row_data = json.loads(kwargs.pop('row_data'))
         self.setup_datatable_cards()
-        table_id = kwargs['table_id']
-        table = self.tables[table_id]
-        row_object = table.model.objects.get(pk=kwargs['row_no'][1:])
-        field_setup_table_field = f'setup_table_{table_id}'
-        if hasattr(self, field_setup_table_field):
-            getattr(self, field_setup_table_field)(table=table, details_object=self.cards[table_id].details_object)
-        table.columns[kwargs['changed'][0]].alter_object(row_object, row_data[kwargs['changed'][0]])
-        return table.refresh_row(self.request, kwargs['row_no'])
+        table_id = kwargs.get('table_id')
+        table = self.table_named(table_id)
+        if table is None:
+            raise Http404('No such table')
+        changed = (kwargs.get('changed') or [None])[0]
+        column = self.editable_column(table, changed)
+        if column is None:
+            raise PermissionDenied('The column is not editable')
+        row_no = kwargs.get('row_no')
+        if not self.table_shows_row(table_id, table, row_no):
+            raise Http404('No such row in the table')
+        row_object = table.model.objects.get(pk=int(row_no[1:]))
+        row_data = json.loads(kwargs['row_data'])
+        column.alter_object(row_object, row_data[int(changed)])
+        return self.refresh_row_reply(table_id, table, row_no)
+
+    @staticmethod
+    def editable_column(table, index):
+        """The table's column at this index when the table made it editable (``edit_fields``), else None."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= index < len(table.columns):
+            return None
+        column = table.columns[index]
+        return column if column.column_name in getattr(table, 'edit_fields', []) else None
+
+    def table_shows_row(self, table_id, table, row_no):
+        """Whether the table's query, read as ``row_refresh`` reads it, gives the row ``row_no``
+        names (``'i'`` and the row's primary key)."""
+        if not (isinstance(row_no, str) and row_no.startswith('i') and 0 < len(row_no[1:]) <= 19
+                and row_no[1:].isascii() and row_no[1:].isdecimal()):
+            return False
+        max_records, table.max_records = table.max_records, None
+        try:
+            rows = self.page_table_rows(table_id, table, int(row_no[1:]), field='pk')
+            return rows.exists() if isinstance(rows, QuerySet) else bool(rows)
+        finally:
+            table.max_records = max_records
+
+    def table_named(self, table_id):
+        """The view's table with this id, or None: an id from the page may be anything, a list included."""
+        return self.tables.get(table_id) if isinstance(table_id, str) else None
 
     def row_refresh(self, **kwargs):
         """
@@ -1284,32 +1332,68 @@ class CardMixin:
             return self.command_response('null')
         self.setup_datatable_cards()
         table_id = kwargs.get('table_id') or next(iter(self.tables), None)
-        table = self.tables.get(table_id)
+        table = self.table_named(table_id)
         if table is None:
             return self.command_response('null')
+        return self.refresh_row_reply(table_id, table, row_no, seq=kwargs.get('seq'))
+
+    def page_table_query(self, table_id, table):
+        """The query the page's table reads its rows from: the view's ``get_<table_id>_query``
+        where it has one, as a ``datatable_data`` load uses, otherwise the table's own.
+
+        Call it with the table's ``max_records`` off: ``get_query`` slices to it, and a sliced
+        query cannot be narrowed to one row.
+        """
+        view_kwargs = getattr(self, 'kwargs', None) or {}
+        field_query = f'get_{table_id}_query'
+        if hasattr(self, field_query):
+            return getattr(self, field_query)(table, **view_kwargs)
+        return table.get_query(**view_kwargs)
+
+    def page_table_rows(self, table_id, table, value, field=None):
+        """The rows of ``page_table_query`` whose ``field`` (the table's id column's field, unless
+        given) is ``value``.
+
+        An unsliced queryset is narrowed to them. Anything else the view's query hook hands over
+        -- a list it made of the rows, a sliced or combined queryset -- cannot be narrowed, so its
+        rows are searched by the table's id column, and rows collapsed into aggregates, which have
+        no id, hold none. A table with no id column holds none either. Call it with the table's
+        ``max_records`` off.
+        """
+        query = self.page_table_query(table_id, table)
+        id_column = table.setup_column_id()
+        if isinstance(query, QuerySet) and not query.query.is_sliced and not query.query.combinator:
+            if field is None:
+                if id_column is None:
+                    return query.none()
+                field = id_column.field
+            return query.filter(**{field: value})
+        if id_column is None:
+            return []
+        return [row for row in query if isinstance(row, dict) and row.get(id_column.field) == value]
+
+    def refresh_row_reply(self, table_id, table, row_no, seq=None):
+        """The ``refresh_row`` command for one row of a table ``setup_datatable_cards`` built, as
+        ``row_refresh`` describes it, or a ``null`` command when there is no row to send.
+
+        ``row_no`` must already be checked: ``'i'`` and ASCII digits.
+        """
         id_column = table.setup_column_id()
         if id_column is None:
             return self.command_response('null')
         # Narrowed on the queryset rather than through the table's own `refresh_row_command`,
         # which writes the id into `table.filter` as a dict key -- raising on a table whose
-        # filter is a Q -- and skips a view's `get_<table_id>_query`. `max_records` is off while
-        # it reads: `get_query` slices to it, and a sliced query cannot be narrowed.
-        view_kwargs = getattr(self, 'kwargs', None) or {}
-        field_query = f'get_{table_id}_query'
+        # filter is a Q -- and skips a view's `get_<table_id>_query`.
         max_records, table.max_records = table.max_records, None
         try:
-            if hasattr(self, field_query):
-                query = getattr(self, field_query)(table, **view_kwargs)
-            else:
-                query = table.get_query(**view_kwargs)
-            rows = page_rows(table, self.request, query.filter(**{id_column.field: int(row_no[1:])}))
+            rows = page_rows(table, self.request, self.page_table_rows(table_id, table, int(row_no[1:])))
         finally:
             table.max_records = max_records
         if not rows:
             return self.command_response('null')
         command = {'function': 'refresh_row', 'row_no': row_no, 'data': rows[0], 'table_id': table.table_id}
-        if kwargs.get('seq') is not None:
-            command['seq'] = kwargs['seq']
+        if seq is not None:
+            command['seq'] = seq
         return JsonResponse([command], safe=False)
 
     def row_refresh_many(self, **kwargs):
@@ -1344,7 +1428,7 @@ class CardMixin:
         table_id = kwargs.get('table_id') or next(iter(self.tables), None)
         if table_id is None:
             return self.command_response('null')
-        table = self.tables.get(table_id)
+        table = self.table_named(table_id)
         if table is None:
             command = {'function': 'refresh_rows', 'table_id': table_id, 'rows': {}}
         else:
@@ -1354,8 +1438,13 @@ class CardMixin:
         return JsonResponse([command], safe=False)
 
     def datatable_sort(self, **kwargs):
+        """Saves the order an ordered datatable card was dragged into: the ``{datatable: 'sort'}``
+        command. A ``table_id`` that is not one of the view's cards with a table is not found."""
         self.setup_datatable_cards()
-        card = self.cards.get(kwargs.get('table_id', ''))
+        table_id = kwargs.get('table_id')
+        card = self.cards.get(table_id) if isinstance(table_id, str) else None
+        if card is None or card.extra_card_info.get('datatable') is None:
+            raise Http404('No such table')
         card.datatable_sort(**kwargs)
 
         return self.command_response('null')
