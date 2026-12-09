@@ -53,6 +53,13 @@ def _view(view_cls=_OrderedView, **attrs):
     return view
 
 
+def _put_back(*statuses):
+    """Each subtest drags from the starting order, not from where the one before left the rows: ``setUp`` runs once
+    per test, not per subtest."""
+    for order, status in enumerate(statuses, 1):
+        Status.objects.filter(pk=status.pk).update(order=order)
+
+
 class _StatusList(CardList):
     model = Status
 
@@ -76,6 +83,7 @@ class TestOrderedCardSort(TestCase):
     def test_a_row_the_tables_filter_leaves_out_is_not_written(self):
         for table_filter in ({'name__in': ['Open', 'Held']}, Q(name__in=['Open', 'Held'])):
             with self.subTest(table_filter=table_filter):
+                _put_back(self.open, self.held, self.closed)
                 _view(table_filter=table_filter).datatable_sort(
                     table_id='statuses', sort=[[9, self.closed.pk], [1, self.held.pk], [2, self.open.pk]])
                 self.assertEqual(self.orders()['Closed'], 3)
@@ -84,6 +92,7 @@ class TestOrderedCardSort(TestCase):
     def test_a_row_the_views_query_leaves_out_is_not_written(self):
         for view_cls in (_QueryView, _ListQueryView):
             with self.subTest(view=view_cls.__name__):
+                _put_back(self.open, self.held, self.closed)
                 # The shown rows move, so every release of reorder saves them: one that skips a drag leaving the
                 # rows in their order would otherwise pass this with nothing saved.
                 _view(view_cls).datatable_sort(table_id='statuses',
@@ -139,6 +148,7 @@ class TestCardListOrder(TestCase):
         for entries in (lambda: list(Status.objects.exclude(name='Closed')),
                         lambda: Status.objects.exclude(name='Closed').order_by('pk')[:5]):
             with self.subTest(entries=entries):
+                _put_back(self.open, self.held, self.closed)
                 view = _StatusList()
                 view.request = RequestFactory().post('/')
                 view.get_list_entries = entries

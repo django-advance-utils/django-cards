@@ -37,10 +37,10 @@ def sort_data_within(model, sort_data, rows):
     The pks come from the page, so a drag is kept to the rows it was shown: ``rows`` is a queryset of ``model``,
     narrowed to the posted pks in the database, or anything else that gives the shown rows (instances, or dicts with
     a ``pk``). A payload whose pairs, positions or pks cannot be read, or that has a negative position, is dropped
-    whole, so ``reorder`` writes nothing for it whichever django-advanced-datatables release is installed: before
-    1.0.15 ``reorder`` checked no position and saved row by row, so a bad one was written up to the failure. A
-    position too large for the order field is still passed on, and fails at the save: from 1.0.15 that save is rolled
-    back whole, while earlier releases keep the rows saved before it.
+    whole, so ``reorder`` writes nothing for it whichever django-advanced-datatables release is installed: 1.0.13's
+    ``reorder`` checked no position, and 1.0.14's let a negative one through, each saving row by row, so a bad one was
+    written up to the failure. A position too large for the order field is still passed on, and fails at the save:
+    from 1.0.15 that save is rolled back whole, while earlier releases keep the rows saved before it.
     """
     try:
         pairs = [(int(position), model._meta.pk.to_python(pk)) for position, pk in sort_data or ()]
