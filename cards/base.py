@@ -31,16 +31,26 @@ from cards.packs import pack_class, resolve_template
 from cards.render_scope import emit_once, get_render_scope
 
 
+def _pk_value(model, pk):
+    """``pk`` as the model's primary key field reads it, or None where it cannot be read."""
+    try:
+        return model._meta.pk.to_python(pk)
+    except (TypeError, ValueError, OverflowError, ValidationError):
+        return None
+
+
 def sort_data_within(model, sort_data, rows):
     """``sort_data`` -- the ``[position, pk]`` pairs a drag posts -- less any pair naming a row outside ``rows``.
 
     The pks come from the page, so a drag is kept to the rows it was shown: ``rows`` is a queryset of ``model``,
     narrowed to the posted pks in the database, or anything else that gives the shown rows (instances, or dicts with
-    a ``pk``). A payload whose pairs, positions or pks cannot be read, or that has a negative position, is dropped
-    whole, so ``reorder`` writes nothing for it whichever django-advanced-datatables release is installed: 1.0.13's
-    ``reorder`` checked no position, and 1.0.14's let a negative one through, each saving row by row, so a bad one was
-    written up to the failure. A position too large for the order field is still passed on, and fails at the save:
-    from 1.0.15 that save is rolled back whole, while earlier releases keep the rows saved before it.
+    a ``pk``), searched here with each pk read as the model's primary key field reads it.
+
+    A payload whose pairs, positions or pks cannot be read, or that has a negative position, is dropped whole, so
+    ``reorder`` writes nothing for it whichever django-advanced-datatables release is installed: 1.0.13's ``reorder``
+    checked no position, and 1.0.14's let a negative one through, each saving row by row, so a bad one was written up
+    to the failure. A position too large for the order field is still passed on, and fails at the save: from 1.0.15
+    that save is rolled back whole, while earlier releases keep the rows saved before it.
     """
     try:
         pairs = [(int(position), model._meta.pk.to_python(pk)) for position, pk in sort_data or ()]
@@ -51,7 +61,8 @@ def sort_data_within(model, sort_data, rows):
     if isinstance(rows, QuerySet) and not rows.query.is_sliced and not rows.query.combinator:
         shown = set(rows.filter(pk__in={pk for _, pk in pairs}).values_list('pk', flat=True))
     else:
-        shown = {row.get('pk') if isinstance(row, dict) else getattr(row, 'pk', None) for row in rows}
+        shown = {_pk_value(model, row.get('pk') if isinstance(row, dict) else getattr(row, 'pk', None))
+                 for row in rows} - {None}
     return [[position, pk] for position, pk in pairs if pk in shown]
 
 
@@ -3362,7 +3373,8 @@ class CardBase:
                 sort_data_within(model, kwargs.get('sort'), self.table_rows()))
 
     def table_rows(self):
-        """The rows of the card's table the page shows, as a queryset of its model.
+        """The rows of the card's table the page shows: a queryset of its model where the rows are an unsliced
+        queryset, otherwise ``{'pk': ...}`` for each row, for ``sort_data_within`` to search.
 
         Read as a row edit reads them: the view's ``page_table_query`` (its ``get_<code>_query`` hook) where it has
         one, otherwise the table's own query, with ``max_records`` off. A card with no table shows no rows.
@@ -3381,8 +3393,9 @@ class CardBase:
             return model.objects.filter(pk__in=query.values('pk'))
         id_column = table.setup_column_id()
         key = id_column.field if id_column is not None else 'pk'
-        return model.objects.filter(pk__in=[row[key] for row in query
-                                            if isinstance(row, dict) and row.get(key) is not None])
+        # Searched by sort_data_within, not sent back to the database: one statement naming every row's key runs past
+        # the database's limit on parameters for a long list.
+        return [{'pk': row[key]} for row in query if isinstance(row, dict) and row.get(key) is not None]
 
     @staticmethod
     def label_from_field(field, field_type):
