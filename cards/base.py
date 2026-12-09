@@ -38,7 +38,9 @@ def sort_data_within(model, sort_data, rows):
     narrowed to the posted pks in the database, or anything else that gives the shown rows (instances, or dicts with
     a ``pk``). A payload whose pairs, positions or pks cannot be read, or that has a negative position, is dropped
     whole, so ``reorder`` writes nothing for it whichever django-advanced-datatables release is installed: before
-    2.0 ``reorder`` checked no position and saved row by row, so a bad one was written up to the failure.
+    1.0.15 ``reorder`` checked no position and saved row by row, so a bad one was written up to the failure. A
+    position too large for the order field is still passed on, and fails at the save: from 1.0.15 that save is rolled
+    back whole, while earlier releases keep the rows saved before it.
     """
     try:
         pairs = [(int(position), model._meta.pk.to_python(pk)) for position, pk in sort_data or ()]
@@ -3347,7 +3349,7 @@ class CardBase:
             - Keeps the pairs to rows the card's table shows (``table_rows``): the ids come from the
               page, so a row the table's filters or the view's query hook leave out is not written.
             - Saves, through django-advanced-datatables' ``reorder``, each row whose order changed
-              (in one transaction from its 2.0 release). A payload whose positions or ids cannot be
+              (in one transaction from its 1.0.15 release). A payload whose positions or ids cannot be
               read writes nothing (``sort_data_within``).
 
         Notes:

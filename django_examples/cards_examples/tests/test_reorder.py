@@ -84,12 +84,16 @@ class TestOrderedCardSort(TestCase):
     def test_a_row_the_views_query_leaves_out_is_not_written(self):
         for view_cls in (_QueryView, _ListQueryView):
             with self.subTest(view=view_cls.__name__):
-                _view(view_cls).datatable_sort(table_id='statuses', sort=[[9, self.closed.pk], [5, self.open.pk]])
+                # The shown rows move, so every release of reorder saves them: one that skips a drag leaving the
+                # rows in their order would otherwise pass this with nothing saved.
+                _view(view_cls).datatable_sort(table_id='statuses',
+                                               sort=[[9, self.closed.pk], [5, self.open.pk], [1, self.held.pk]])
                 self.assertEqual(self.orders()['Closed'], 3)
                 self.assertEqual(self.orders()['Open'], 5)
 
     def test_a_payload_that_cannot_be_read_writes_nothing(self):
-        for sort in (None, 'x', [[1]], [[1, 'not-a-pk']], [['first', self.open.pk]], [[-1, self.open.pk]]):
+        for sort in (None, 'x', [[1]], [[1, 'not-a-pk']], [['first', self.open.pk]], [[-1, self.open.pk]],
+                     [[-1, self.held.pk], [5, self.open.pk]], [[5, self.held.pk], ['first', self.open.pk]]):
             with self.subTest(sort=sort):
                 _view().datatable_sort(table_id='statuses', sort=sort)
                 self.assertEqual(self.orders(), {'Open': 1, 'Held': 2, 'Closed': 3})
@@ -138,13 +142,15 @@ class TestCardListOrder(TestCase):
                 view = _StatusList()
                 view.request = RequestFactory().post('/')
                 view.get_list_entries = entries
-                view.button_save_list_order(sort=[[0, self.closed.pk], [5, self.open.pk]])
+                view.button_save_list_order(sort=[[0, self.closed.pk], [5, self.open.pk], [1, self.held.pk]])
                 self.assertEqual(self.orders()['Closed'], 3)
                 self.assertEqual(self.orders()['Open'], 5)
 
     def test_a_bad_position_writes_nothing(self):
+        # Each moves a row, as a drag does: a release of reorder that skips a drag leaving the rows in their order
+        # would otherwise write nothing for these whether or not the positions are checked.
         for sort in ([[5, self.held.pk], [-1, self.open.pk]], [[5, self.held.pk], ['first', self.open.pk]],
-                     [[None, self.open.pk]]):
+                     [[None, self.open.pk]], [[-1, self.held.pk], [5, self.open.pk]]):
             with self.subTest(sort=sort):
                 self.save_order(sort)
                 self.assertEqual(self.orders(), {'Open': 1, 'Held': 2, 'Closed': 3})
