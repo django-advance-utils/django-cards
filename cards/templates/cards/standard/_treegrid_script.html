@@ -80,8 +80,6 @@ window._treegridInit = window._treegridInit || function(CFG) {
     var _filteredNodes = null;  // null = no filter active; array = current filter result set
     var _filterTerm = '';       // global search term for highlight
     var _filterColTerms = {};   // {colIdx: term} for column-specific highlight
-    // Filter match count for non-pagination mode (null = no filter active)
-    var _filterMatchCount = null;
     // Side-panel JS filter state: {field: {value: true, ...}} where present = deselected (hidden)
     var _jsFilterActive = {};
     // Cross-page selection tracking (only used when PAGINATION && CHECKBOX)
@@ -859,13 +857,47 @@ window._treegridInit = window._treegridInit || function(CFG) {
         }
         var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
         if (!tree) return;
-        var total = tree.count();
-        var visible = tree.count(true);
-        if (_filterMatchCount !== null) {
-            $info.text('Showing ' + visible + ' of ' + _filterMatchCount + ' (filtered from ' + total + ')');
+        // fancytree's count() takes no argument -- count(true) is every node too -- and the
+        // "no matches" row its filter adds is a node, so the grid counts its own rows.
+        var rows = _rowCounts(tree);
+        if (_filterIsActive(tree)) {
+            $info.text('Showing ' + rows.matched + ' of ' + rows.matched + ' (filtered from ' + rows.total + ')');
         } else {
-            $info.text('Showing ' + visible + ' of ' + total + ' entries');
+            $info.text('Showing ' + rows.total + ' of ' + rows.total + ' entries');
         }
+    }
+
+    // fancytree's filter (the search box, the column filters and the facet panel, on a grid
+    // that is not paged) hides each row it did not match. The rows it matched carry
+    // node.match; a parent shown only to hold one of them carries subMatchCount instead, and
+    // is not counted as matched. The "no matches" row the filter adds is a status node.
+    function _filterIsActive(tree) {
+        return !!(tree && tree.isFilterActive());
+    }
+
+    function _rowCounts(tree) {
+        var counts = {total: 0, matched: 0};
+        tree.visit(function(node) {
+            if (node.isStatusNode()) return;
+            counts.total++;
+            if (node.match) counts.matched++;
+        });
+        return counts;
+    }
+
+    // Select All ticks every row the grid lists. Under a filter those are the rows it matched,
+    // each ticked as a click on its own box would tick it: selectMode 3 then takes a matched
+    // row's children with it and marks its parents. Any other row the filter hid stays as it
+    // was, so a button acting on the ticked rows never reaches one the reader was not shown.
+    // A paged grid filters in memory and keeps the same rule in its own Select All.
+    function _selectAllShown(tree) {
+        if (!_filterIsActive(tree)) {
+            tree.selectAll(true);
+            return;
+        }
+        tree.visit(function(node) {
+            if (node.match && !node.isStatusNode()) node.setSelected(true);
+        });
     }
 
     // Build fancytree source/lazyLoad based on data mode
@@ -1107,11 +1139,9 @@ window._treegridInit = window._treegridInit || function(CFG) {
             var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
             if (!tree) return;
             if (hasActive) {
-                var count = tree.filterNodes(function(node) { return _nodeMatchesJsFilters(node); }, {autoExpand: FILTER_AUTO_EXPAND});
-                _filterMatchCount = count;
+                tree.filterNodes(function(node) { return _nodeMatchesJsFilters(node); }, {autoExpand: FILTER_AUTO_EXPAND});
             } else {
                 tree.clearFilter();
-                _filterMatchCount = null;
             }
         }
         updateInfo();
@@ -1811,7 +1841,6 @@ window._treegridInit = window._treegridInit || function(CFG) {
                         _clearPaginatedFilter();
                     } else {
                         $.ui.fancytree.getTree('#' + CARD_CODE + '_table').clearFilter();
-                        _filterMatchCount = null;
                     }
                 } else {
                     if (PAGINATION) {
@@ -1822,7 +1851,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
                         _applyPaginatedFilter(matched);
                     } else {
                         var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
-                        _filterMatchCount = tree.filterNodes(function(node) { return _nodeMatchesColFilters(node, filters); }, {autoExpand: FILTER_AUTO_EXPAND});
+                        tree.filterNodes(function(node) { return _nodeMatchesColFilters(node, filters); }, {autoExpand: FILTER_AUTO_EXPAND});
                     }
                 }
                 updateInfo();
@@ -1907,7 +1936,6 @@ window._treegridInit = window._treegridInit || function(CFG) {
                         node.titleWithHighlight = _highlightInHtml(node.title, val);
                         return true;
                     }, {autoExpand: FILTER_AUTO_EXPAND});
-                    _filterMatchCount = count;
                     $('#' + CARD_CODE + '_matches').text('(' + count + ' matches)');
                 }
             } else {
@@ -1921,7 +1949,6 @@ window._treegridInit = window._treegridInit || function(CFG) {
                     }
                 } else {
                     $.ui.fancytree.getTree('#' + CARD_CODE + '_table').clearFilter();
-                    _filterMatchCount = null;
                 }
                 $('#' + CARD_CODE + '_matches').text('');
             }
@@ -1944,7 +1971,6 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 }
             } else {
                 $.ui.fancytree.getTree('#' + CARD_CODE + '_table').clearFilter();
-                _filterMatchCount = null;
             }
             $('#' + CARD_CODE + '_matches').text('');
             updateInfo();
@@ -1960,10 +1986,14 @@ window._treegridInit = window._treegridInit || function(CFG) {
 
         // Select All / Deselect All
         if (CHECKBOX) {
+            // Select All ticks only what the filter shows (see _selectAllShown); Deselect All
+            // clears every row, hidden or not. Clearing can only take rows away from what a
+            // button acts on, and a reader who ticked rows under one filter and then changed
+            // it can start again in one press. The "N selected" count includes hidden rows.
             if (PAGINATION) {
-                // Select all root nodes across every page
+                // Select the root nodes on every page -- under a filter, those the filter kept
                 $('#' + CARD_CODE + '_select_all_pages').on('click', function() {
-                    _allKeys.forEach(function(key) { _pagedSelectedKeys[key] = true; });
+                    _activeNodes().forEach(function(node) { _pagedSelectedKeys[node.key] = true; });
                     var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
                     tree.visit(function(node) {
                         if (node.key in _pagedSelectedKeys) { node.setSelected(true); }
@@ -1993,7 +2023,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 });
             } else {
                 $('#' + CARD_CODE + '_select_all').on('click', function() {
-                    $.ui.fancytree.getTree('#' + CARD_CODE + '_table').selectAll(true);
+                    _selectAllShown($.ui.fancytree.getTree('#' + CARD_CODE + '_table'));
                     updateSelectCount();
                     if (FORM_FIELD) _writeFormField();
                 });

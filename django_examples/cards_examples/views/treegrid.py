@@ -1982,6 +1982,108 @@ class TreegridEscapedTextExample(MainMenu, CardMixin, TemplateView):
         ]
 
 
+class TreegridFilteredSelectExample(MainMenu, CardMixin, TemplateView):
+    """Select All, the footer's count and a batch button while a filter hides rows.
+
+    Filter either grid -- the search box, or a column's filter -- and press Select All. It
+    ticks the rows the filter kept and none it hid, so Add reports only those. Deselect All
+    clears every tick, hidden rows' included. The footer counts the rows the filter kept
+    against every row the grid holds: Brass in the left grid's Finish filter reads "Showing 4
+    of 4 (filtered from 20)", its four groups being rows too.
+
+    Left: the parts in groups, every row on screen and filtered by fancytree. A ticked group
+    ticks its parts, so a filter that matches a group's own name and then Select All ticks the
+    whole group, as a click on its box would. Right: the same parts as a flat list, paged in
+    the browser and filtered in memory.
+    """
+    template_name = 'cards_examples/cards.html'
+
+    COLUMNS = [
+        {'title': 'Part', 'field': 'title', 'width': '50%'},
+        {'title': 'Code', 'field': 'code', 'width': '25%'},
+        {'title': 'Finish', 'field': 'finish', 'width': '25%', 'filter_options': True},
+    ]
+
+    GROUPS = [
+        ('Screws', [('Screw 4 x 30', 'Zinc'), ('Screw 4 x 40', 'Zinc'), ('Screw 5 x 50', 'Brass'),
+                    ('Screw 5 x 70', 'Black')]),
+        ('Hinges', [('Butt hinge 75', 'Brass'), ('Butt hinge 100', 'Chrome'), ('Flush hinge 65', 'Zinc'),
+                    ('Parliament hinge 100', 'Black')]),
+        ('Handles', [('Lever handle', 'Chrome'), ('Pull handle 300', 'Black'), ('Knob 35', 'Brass'),
+                     ('Cup handle', 'Chrome')]),
+        ('Catches', [('Ball catch', 'Brass'), ('Magnetic catch', 'Zinc'), ('Roller catch', 'Chrome'),
+                     ('Bolt 150', 'Black')]),
+    ]
+
+    def setup_cards(self):
+        common = dict(
+            treegrid_columns=self.COLUMNS,
+            treegrid_checkbox=True,
+            treegrid_show_column_filters=True,
+            treegrid_height='420px',
+            treegrid_toolbar_end=[
+                {'name': 'add', 'label': 'Add', 'icon': 'fas fa-plus',
+                 'button_class': 'btn-primary', 'needs_selection': 1},
+            ],
+        )
+        self.add_treegrid_card(
+            card_name='grouped_parts',
+            title='Parts (grouped)',
+            treegrid_static_data=self._grouped(),
+            treegrid_expand_all=True,
+            treegrid_filter_auto_expand=True,
+            **common,
+        )
+        self.add_treegrid_card(
+            card_name='paged_parts',
+            title='Parts (paginated)',
+            treegrid_static_data=self._flat('paged_parts'),
+            treegrid_pagination=True,
+            treegrid_page_size=5,
+            **common,
+        )
+        self.add_card_group('grouped_parts', div_css_class=col('col-6', self.request))
+        self.add_card_group('paged_parts', div_css_class=col('col-6', self.request))
+
+    @classmethod
+    def _parts(cls):
+        n = 0
+        for group, parts in cls.GROUPS:
+            for title, finish in parts:
+                n += 1
+                yield group, n, title, finish
+
+    @classmethod
+    def _part_node(cls, prefix, n, title, finish):
+        return {'title': title, 'key': f'{prefix}_{n}',
+                'data': {'type': 'part', 'code': f'P-{n:03d}', 'finish': finish}}
+
+    @classmethod
+    def _grouped(cls):
+        groups = {}
+        for group, n, title, finish in cls._parts():
+            groups.setdefault(group, []).append(cls._part_node('grouped_parts', n, title, finish))
+        return [{'title': group, 'key': f'grouped_parts_{group.lower()}', 'folder': True,
+                 'data': {'type': 'group', 'code': '', 'finish': ''}, 'children': children}
+                for group, children in groups.items()]
+
+    @classmethod
+    def _flat(cls, prefix):
+        return [cls._part_node(prefix, n, title, finish) for _group, n, title, finish in cls._parts()]
+
+    def _add(self, keys_json):
+        import json
+        keys = json.loads(keys_json or '[]')
+        self.add_command(toast_commands(header=f'Add {len(keys)} row(s)', text=', '.join(keys)))
+        return self.command_response()
+
+    def button_grouped_parts_add(self, **kwargs):
+        return self._add(kwargs.get('selected_keys'))
+
+    def button_paged_parts_add(self, **kwargs):
+        return self._add(kwargs.get('selected_keys'))
+
+
 class TreegridAdvancedExample(MainMenu, CardMixin, TemplateView):
     """Context menu with MenuItems, resizable columns, and dynamic add/remove nodes."""
     template_name = 'cards_examples/cards.html'
