@@ -91,14 +91,31 @@ class TestTreegridFilteredSelection(TreegridViewTestMixin, TestCase):
         filtered = filtered[filtered.index('return;'):]
         # A row hidden with nothing matched under it is passed over, rows and all.
         self.assertIn("if (!node.match && !node.subMatchCount) return 'skip';", filtered)
-        self.assertIn('if (node.match && !_hasLoadedRows(node)) node.setSelected(true, {noEvents: true});',
-                      filtered)
+        # isLoaded(): a lazy row not yet opened has rows the filter has not seen, which would all
+        # come in ticked when it opens (the loadChildren handler ticks a ticked row's rows).
+        self.assertIn('if (node.match && node.isLoaded() && !_hasLoadedRows(node)) '
+                      'node.setSelected(true, {noEvents: true});', filtered)
 
     def test_status_rows_are_never_ticked(self):
         """Not "No data." on an empty grid (which enabled a needs_selection button), nor "Loading..."."""
         body = self._function('_selectAllShown')
         self.assertLess(body.index("if (node.isStatusNode()) return 'skip';"), body.index('setSelected'))
         self.assertIn('if (!children[i].isStatusNode()) return true;', self._function('_hasLoadedRows', 'node'))
+
+    def test_the_paged_select_page_passes_over_status_rows(self):
+        """A reload can leave a filtered page empty, and fancytree fills it with "No data."."""
+        handler = self._click_handler('select_page')
+        self.assertNotIn('selectAll(true)', handler)
+        self.assertLess(handler.index("if (node.isStatusNode()) return 'skip';"), handler.index('setSelected'))
+        # With events, which keep the ticks of the other pages.
+        self.assertIn('node.setSelected(true);', handler)
+
+    def test_a_status_row_is_never_counted_or_posted(self):
+        """A ticked parent ticks its "Load error!" row with its rows; the key must go no further."""
+        script = self._shared_script()
+        keys = _block(script, 'function getSelectedKeys() {')
+        self.assertIn('tree.getSelectedNodes().filter(function(n) { return !n.isStatusNode(); })', keys)
+        self.assertIn('if (PAGINATION && CHECKBOX && !data.node.isStatusNode()) {', script)
 
     def test_rows_are_ticked_without_events(self):
         """An event per row ran the select handler, a walk of the whole tree, once per row."""

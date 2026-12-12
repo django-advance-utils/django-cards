@@ -2650,10 +2650,11 @@ While a filter is on — the search box, a column filter or the facet panel — 
 only the rows the filter kept**, so a button acting on the ticked rows does not reach one the filter
 hid. Ticking a group ticks every row in it, so under a filter a group is not ticked for matching:
 its matched rows are, and the group is ticked once all of its rows are. A group that matched by its
-own text while the filter hid all of its rows stays unticked. A lazy row that has not been opened
-has no rows to hide, so it is ticked, and takes its rows with it when they load, as a click on it
-would. A paged grid's Select All ticks the root rows its filter kept, on every page. Ticks made
-before the filter stay as they were.
+own text while the filter hid all of its rows stays unticked, and so does a lazy row that has not
+been opened: its rows have not been through the filter yet, and a ticked one brings them all in
+ticked when it opens. Open it first, or tick it by hand to mean all of it. A paged grid's Select
+All ticks the root rows its filter kept, on every page. Ticks made before the filter stay as they
+were. A status row ("No data.", "Load error!") is never counted or posted.
 
 **Deselect All clears every row**, hidden ones included, in both kinds of grid: clearing can only
 take rows away from what a button acts on, and a reader who ticked rows under one filter and then

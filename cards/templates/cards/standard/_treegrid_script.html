@@ -108,7 +108,10 @@ window._treegridInit = window._treegridInit || function(CFG) {
         }
         var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
         if (!tree) return [];
-        return tree.getSelectedNodes().map(function(n) { return n.key; });
+        // A status row ("No data.", "Load error!") is no row of the grid's, though a ticked
+        // parent ticks it with its rows (selectMode 3): it is never counted or posted.
+        return tree.getSelectedNodes().filter(function(n) { return !n.isStatusNode(); })
+            .map(function(n) { return n.key; });
     }
 
     function updateSelectCount() {
@@ -888,11 +891,12 @@ window._treegridInit = window._treegridInit || function(CFG) {
 
     // Select All ticks every row the grid lists, and under a filter only the rows it matched.
     // Ticking a row with rows under it ticks them all (selectMode 3), so under a filter a
-    // matched row is ticked only when it has no rows loaded under it: a matched group has its
-    // matched rows ticked instead, and selectMode 3 ticks the group once all its rows are. A
-    // group matched by its own text whose rows the filter all hid is left unticked; a lazy row
-    // not yet opened has no rows to hide, so it is ticked, and takes its rows when they load,
-    // as a click on it would. Status rows ("No data.", "Loading...") are never ticked.
+    // matched row is ticked only when it is known to have no rows under it: a matched group has
+    // its matched rows ticked instead, and selectMode 3 ticks the group once all its rows are.
+    // A group matched by its own text whose rows the filter all hid is left unticked, and so is
+    // a lazy row not yet opened (or whose load failed): its rows have not been through the
+    // filter, and once ticked they would all come in ticked when it opens. Status rows ("No
+    // data.", "Loading...") are passed over.
     // Ticked without events: the select handler walks the whole tree to count, once per row,
     // and the button updates the count and the form field once afterwards.
     // A paged grid filters in memory and keeps the same rule in its own Select All.
@@ -906,7 +910,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
             }
             // Hidden, with nothing matched under it.
             if (!node.match && !node.subMatchCount) return 'skip';
-            if (node.match && !_hasLoadedRows(node)) node.setSelected(true, {noEvents: true});
+            if (node.match && node.isLoaded() && !_hasLoadedRows(node)) node.setSelected(true, {noEvents: true});
         });
     }
 
@@ -1348,8 +1352,8 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 if (CHECKBOX) updateSelectCount();
             },
             select: function(event, data) {
-                // Track selections across pages when pagination is active
-                if (PAGINATION && CHECKBOX) {
+                // Track selections across pages when pagination is active (never a status row's)
+                if (PAGINATION && CHECKBOX && !data.node.isStatusNode()) {
                     if (data.node.isSelected()) {
                         _pagedSelectedKeys[data.node.key] = true;
                     } else {
@@ -2034,7 +2038,12 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 });
                 // Select only the root nodes visible on the current page
                 $('#' + CARD_CODE + '_select_page').on('click', function() {
-                    $.ui.fancytree.getTree('#' + CARD_CODE + '_table').selectAll(true);
+                    // With events: the select handler keeps the ticks of the other pages. A page a
+                    // filter left empty holds fancytree's "No data." row, which is passed over.
+                    $.ui.fancytree.getTree('#' + CARD_CODE + '_table').visit(function(node) {
+                        if (node.isStatusNode()) return 'skip';
+                        node.setSelected(true);
+                    });
                     updateSelectCount();
                     if (FORM_FIELD) _writeFormField();
                 });
