@@ -2646,6 +2646,23 @@ self.add_treegrid_card(
 )
 ```
 
+While a filter is on — the search box, a column filter or the facet panel — **Select All ticks
+only the rows the filter kept**, so a button acting on the ticked rows does not reach one the filter
+hid. Ticking a group ticks every row in it, so under a filter a group is not ticked for matching:
+its matched rows are, and the group is ticked once all of its rows are. A group that matched by its
+own text while the filter hid all of its rows stays unticked, and so does a lazy row that has not
+been opened: its rows have not been through the filter yet, and a ticked one brings them all in
+ticked when it opens. Open it first, or tick it by hand to mean all of it. A paged grid's Select
+All ticks the root rows its filter kept, on every page. Ticks made before the filter stay as they
+were. A status row ("No data.", "Load error!") is never counted or posted.
+
+**Deselect All clears every row**, hidden ones included, in both kinds of grid: clearing can only
+take rows away from what a button acts on, and a reader who ticked rows under one filter and then
+changed it can start again in one press. The "N selected" count counts hidden rows too.
+
+The footer counts the rows the filter kept against every row the grid holds: "Showing 5 of 5
+(filtered from 16)", or on a paged grid "Showing 1 to 5 of 5 (filtered from 16)".
+
 ### Search and Expand Buttons
 
 `treegrid_show_filter` switches the search box and the Expand All / Collapse All pair together.
