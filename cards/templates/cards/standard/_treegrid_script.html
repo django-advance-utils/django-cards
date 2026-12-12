@@ -78,6 +78,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
     var _currentPage = 1;
     var _pageSize = CFG.page_size;
     var _filteredNodes = null;  // null = no filter active; array = current filter result set
+    var _pagedFilterTest = null; // the test that made _filteredNodes, re-run over a reload's rows
     var _filterTerm = '';       // global search term for highlight
     var _filterColTerms = {};   // {colIdx: term} for column-specific highlight
     // Side-panel JS filter state: {field: {value: true, ...}} where present = deselected (hidden)
@@ -885,19 +886,36 @@ window._treegridInit = window._treegridInit || function(CFG) {
         return counts;
     }
 
-    // Select All ticks every row the grid lists. Under a filter those are the rows it matched,
-    // each ticked as a click on its own box would tick it: selectMode 3 then takes a matched
-    // row's children with it and marks its parents. Any other row the filter hid stays as it
-    // was, so a button acting on the ticked rows never reaches one the reader was not shown.
+    // Select All ticks every row the grid lists, and under a filter only the rows it matched.
+    // Ticking a row with rows under it ticks them all (selectMode 3), so under a filter a
+    // matched row is ticked only when it has no rows loaded under it: a matched group has its
+    // matched rows ticked instead, and selectMode 3 ticks the group once all its rows are. A
+    // group matched by its own text whose rows the filter all hid is left unticked; a lazy row
+    // not yet opened has no rows to hide, so it is ticked, and takes its rows when they load,
+    // as a click on it would. Status rows ("No data.", "Loading...") are never ticked.
+    // Ticked without events: the select handler walks the whole tree to count, once per row,
+    // and the button updates the count and the form field once afterwards.
     // A paged grid filters in memory and keeps the same rule in its own Select All.
     function _selectAllShown(tree) {
-        if (!_filterIsActive(tree)) {
-            tree.selectAll(true);
-            return;
-        }
+        var filtered = _filterIsActive(tree);
         tree.visit(function(node) {
-            if (node.match && !node.isStatusNode()) node.setSelected(true);
+            if (node.isStatusNode()) return 'skip';
+            if (!filtered) {
+                node.setSelected(true, {noEvents: true});
+                return;
+            }
+            // Hidden, with nothing matched under it.
+            if (!node.match && !node.subMatchCount) return 'skip';
+            if (node.match && !_hasLoadedRows(node)) node.setSelected(true, {noEvents: true});
         });
+    }
+
+    function _hasLoadedRows(node) {
+        var children = node.children || [];
+        for (var i = 0; i < children.length; i++) {
+            if (!children[i].isStatusNode()) return true;
+        }
+        return false;
     }
 
     // Build fancytree source/lazyLoad based on data mode
@@ -928,9 +946,11 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 }).done(function(resp) {
                     _allNodes = Array.isArray(resp) ? resp : (resp.nodes || []);
                     _allKeys = _allNodes.map(function(n) { return n.key; });
+                    // A reload under a filter keeps it: the same test over the rows it brought.
+                    if (_pagedFilterTest) _filteredNodes = _allNodes.filter(_pagedFilterTest);
                     _currentPage = 1;
                     _updatePaginationUI();
-                    deferred.resolve(_allNodes.slice(0, _pageSize));
+                    deferred.resolve(_activeNodes().slice(0, _pageSize));
                 }).fail(function() {
                     deferred.reject(arguments);
                 });
@@ -1032,14 +1052,19 @@ window._treegridInit = window._treegridInit || function(CFG) {
         return true;
     }
 
-    function _applyPaginatedFilter(nodes) {
-        _filteredNodes = nodes;
+    // The test is kept so that a reload can put the same filter over the rows it brings,
+    // rather than leave _filteredNodes holding the rows from before it.
+    function _applyPaginatedFilter(test) {
+        _pagedFilterTest = test;
+        _filteredNodes = _allNodes.filter(test);
         _loadPage(1);
+        return _filteredNodes;
     }
 
     function _clearPaginatedFilter() {
         if (!PAGINATION) return;
         _filteredNodes = null;
+        _pagedFilterTest = null;
         _filterTerm = '';
         _filterColTerms = {};
         _loadPage(1);
@@ -1128,12 +1153,12 @@ window._treegridInit = window._treegridInit || function(CFG) {
             var hasSearch = lower && lower.length > 0;
             if (!hasActive && !hasSearch) {
                 _filteredNodes = null;
+                _pagedFilterTest = null;
                 _loadPage(1);
             } else {
-                var matched = _allNodes.filter(function(n) {
+                _applyPaginatedFilter(function(n) {
                     return _nodeMatchesJsFilters(n) && (!hasSearch || _nodeMatchesGlobal(n, lower));
                 });
-                _applyPaginatedFilter(matched);
             }
         } else {
             var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
@@ -1844,11 +1869,10 @@ window._treegridInit = window._treegridInit || function(CFG) {
                     }
                 } else {
                     if (PAGINATION) {
-                        var matched = _allNodes.filter(function(n) { return _nodeMatchesColFilters(n, filters); });
                         _filterTerm = '';
                         _filterColTerms = {};
                         filters.forEach(function(f) { _filterColTerms[f.colIdx] = f.val; });
-                        _applyPaginatedFilter(matched);
+                        _applyPaginatedFilter(function(n) { return _nodeMatchesColFilters(n, filters); });
                     } else {
                         var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
                         tree.filterNodes(function(node) { return _nodeMatchesColFilters(node, filters); }, {autoExpand: FILTER_AUTO_EXPAND});
@@ -1919,10 +1943,9 @@ window._treegridInit = window._treegridInit || function(CFG) {
                     var lower = val.toLowerCase();
                     _filterTerm = lower;
                     _filterColTerms = {};
-                    var matched = _allNodes.filter(function(n) {
+                    var matched = _applyPaginatedFilter(function(n) {
                         return _nodeMatchesGlobal(n, lower) && _nodeMatchesJsFilters(n);
                     });
-                    _applyPaginatedFilter(matched);
                     $('#' + CARD_CODE + '_matches').text('(' + matched.length + ' matches)');
                 } else {
                     var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
@@ -1986,7 +2009,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
 
         // Select All / Deselect All
         if (CHECKBOX) {
-            // Select All ticks only what the filter shows (see _selectAllShown); Deselect All
+            // Select All ticks only the rows a filter kept (see _selectAllShown); Deselect All
             // clears every row, hidden or not. Clearing can only take rows away from what a
             // button acts on, and a reader who ticked rows under one filter and then changed
             // it can start again in one press. The "N selected" count includes hidden rows.

@@ -1985,16 +1985,17 @@ class TreegridEscapedTextExample(MainMenu, CardMixin, TemplateView):
 class TreegridFilteredSelectExample(MainMenu, CardMixin, TemplateView):
     """Select All, the footer's count and a batch button while a filter hides rows.
 
-    Filter either grid -- the search box, or a column's filter -- and press Select All. It
-    ticks the rows the filter kept and none it hid, so Add reports only those. Deselect All
-    clears every tick, hidden rows' included. The footer counts the rows the filter kept
-    against every row the grid holds: Brass in the left grid's Finish filter reads "Showing 4
-    of 4 (filtered from 20)", its four groups being rows too.
+    Filter either grid -- the search box, a column's filter or the Finish facet -- and press
+    Select All. It ticks the rows the filter kept and none it hid, so Add reports only those.
+    Deselect All clears every tick, hidden rows' included. The footer counts the rows the
+    filter kept against every row the grid holds: Brass in the left grid's Finish column
+    filter reads "Showing 4 of 4 (filtered from 20)", its four groups being rows too.
 
     Left: the parts in groups, every row on screen and filtered by fancytree. A ticked group
-    ticks its parts, so a filter that matches a group's own name and then Select All ticks the
-    whole group, as a click on its box would. Right: the same parts as a flat list, paged in
-    the browser and filtered in memory.
+    ticks all its parts, so under a filter a group is ticked only once all its parts are: the
+    facet keeps the groups (their Finish is blank), and "screws" in the Part filter matches the
+    Screws group alone, and neither ticks a hidden part. Right: the same parts as a flat list,
+    paged in the browser and filtered in memory.
     """
     template_name = 'cards_examples/cards.html'
 
@@ -2020,6 +2021,7 @@ class TreegridFilteredSelectExample(MainMenu, CardMixin, TemplateView):
             treegrid_columns=self.COLUMNS,
             treegrid_checkbox=True,
             treegrid_show_column_filters=True,
+            treegrid_js_filters=[{'field': 'finish', 'title': 'Finish'}],
             treegrid_height='420px',
             treegrid_toolbar_end=[
                 {'name': 'add', 'label': 'Add', 'icon': 'fas fa-plus',

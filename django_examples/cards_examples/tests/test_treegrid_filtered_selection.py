@@ -6,17 +6,22 @@ the ticked rows acted on eleven the reader never saw. The paged grid's Select Al
 from its list of every root key. The footer read "Showing 16 of 5 (filtered from 16)": it
 asked fancytree for count(true), and fancytree's count() takes no argument.
 
-Under a filter, Select All now ticks the rows it matched, each as a click on its own box would
-(so a matched row takes its children with it, the grid's hierarchical rule), and the paged grid
-ticks the roots its filter kept. Deselect All still clears every row, hidden ones included:
-clearing can only take rows away from what a button acts on. The footer counts the matched rows
-against every row, leaving out the "no matches" row fancytree adds.
+Under a filter, Select All now ticks the matched rows that have no rows loaded under them, and
+lets the grid's hierarchical rule (selectMode 3) tick a group once all its rows are: ticking a
+matched group itself would tick the rows the filter hid in it, and a facet matches every group
+whose own value is blank. It ticks without events, which made it quadratic in the matched rows.
+The paged grid ticks the roots its filter kept, and a reload puts that filter back over the rows
+it brings. Deselect All still clears every row, hidden ones included: clearing can only take rows
+away from what a button acts on. The footer counts the matched rows against every row, leaving
+out the "no matches" row fancytree adds.
 
 This suite has no JavaScript engine, so the behaviour itself is checked in a browser against
 the example page (cards_examples:treegrid_filtered_select). What is pinned here is that the
 page carries both kinds of grid, and that the shared script keeps each fix where the handlers
 reach it.
 """
+import re
+
 from django.contrib.staticfiles import finders
 from django.test import TestCase
 
@@ -48,8 +53,8 @@ class TestTreegridFilteredSelection(TreegridViewTestMixin, TestCase):
         start = html.index(FACTORY)
         return html[start:html.index('</script>', start)]
 
-    def _function(self, name):
-        return _block(self._shared_script(), f'function {name}(tree) {{')
+    def _function(self, name, arg='tree'):
+        return _block(self._shared_script(), f'function {name}({arg}) {{')
 
     def _click_handler(self, button):
         return _block(self._shared_script(), f"$('#' + CARD_CODE + '_{button}').on('click', function() {{")
@@ -61,6 +66,7 @@ class TestTreegridFilteredSelection(TreegridViewTestMixin, TestCase):
                 self.assertIn(f'id="{card}_table"', html)
                 self.assertIn(f'id="{card}_{select_all}"', html)
                 self.assertIn(f'id="{card}_filter_input"', html)
+                self.assertIn(f'id="{card}_js_filter_panel"', html)
         self.assertEqual(html.count('<tr class="treegrid-column-filters">'), 2)
 
     # Select All
@@ -71,15 +77,39 @@ class TestTreegridFilteredSelection(TreegridViewTestMixin, TestCase):
         self.assertIn('_selectAllShown(', handler)
         self.assertNotIn('selectAll(true)', handler)
 
-    def test_under_a_filter_only_matched_rows_are_ticked(self):
+    def test_under_a_filter_a_group_is_not_ticked_for_matching(self):
+        """Ticking a group ticks every row in it, the rows the filter hid in it among them.
+
+        So a matched row is ticked only when it has no rows loaded under it, and a group is left
+        to selectMode 3, which ticks it once all its rows are. A facet matches every group whose
+        own value is blank, and a search can match a group's own title.
+        """
         body = self._function('_selectAllShown')
-        unfiltered, filtered = body.split('return;', 1)
-        self.assertIn('if (!_filterIsActive(tree))', unfiltered)
-        self.assertIn('tree.selectAll(true)', unfiltered)
-        self.assertNotIn('selectAll', filtered)
-        # Ticked one at a time, as a click would, so selectMode 3 handles a matched row's
-        # children and parents; the "no matches" placeholder is never ticked.
-        self.assertRegex(filtered, r'if \(node\.match && !node\.isStatusNode\(\)\) node\.setSelected\(true\)')
+        self.assertIn('var filtered = _filterIsActive(tree);', body)
+        self.assertNotIn('selectAll', body)
+        filtered = body[body.index('if (!filtered) {'):]
+        filtered = filtered[filtered.index('return;'):]
+        # A row hidden with nothing matched under it is passed over, rows and all.
+        self.assertIn("if (!node.match && !node.subMatchCount) return 'skip';", filtered)
+        self.assertIn('if (node.match && !_hasLoadedRows(node)) node.setSelected(true, {noEvents: true});',
+                      filtered)
+
+    def test_status_rows_are_never_ticked(self):
+        """Not "No data." on an empty grid (which enabled a needs_selection button), nor "Loading..."."""
+        body = self._function('_selectAllShown')
+        self.assertLess(body.index("if (node.isStatusNode()) return 'skip';"), body.index('setSelected'))
+        self.assertIn('if (!children[i].isStatusNode()) return true;', self._function('_hasLoadedRows', 'node'))
+
+    def test_rows_are_ticked_without_events(self):
+        """An event per row ran the select handler, a walk of the whole tree, once per row."""
+        body = self._function('_selectAllShown')
+        calls = re.findall(r'setSelected\(([^)]*)\)', body)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(set(calls), {'true, {noEvents: true}'})
+        # The button tells the count, the needs_selection buttons and the form field once, after.
+        handler = self._click_handler('select_all')
+        self.assertLess(handler.index('_selectAllShown('), handler.index('updateSelectCount();'))
+        self.assertIn('if (FORM_FIELD) _writeFormField();', handler)
 
     def test_whether_a_filter_is_on_is_asked_of_fancytree(self):
         self.assertIn('tree.isFilterActive()', self._function('_filterIsActive'))
@@ -88,6 +118,19 @@ class TestTreegridFilteredSelection(TreegridViewTestMixin, TestCase):
         handler = self._click_handler('select_all_pages')
         self.assertIn('_activeNodes().forEach', handler)
         self.assertNotIn('_allKeys', handler)
+
+    def test_a_paged_reload_puts_the_filter_back(self):
+        """Or the paged Select All would tick the rows the filter kept before it, deleted ones too."""
+        script = self._shared_script()
+        applied = _block(script, 'function _applyPaginatedFilter(test) {')
+        self.assertIn('_pagedFilterTest = test;', applied)
+        self.assertIn('_filteredNodes = _allNodes.filter(test);', applied)
+        # Every paged filter hands over its test, not a list of rows it matched once.
+        self.assertEqual(set(re.findall(r'_applyPaginatedFilter\((\w+)', script)), {'function', 'test'})
+        loaded = _block(script, '}).done(function(resp) {')
+        self.assertIn('if (_pagedFilterTest) _filteredNodes = _allNodes.filter(_pagedFilterTest);', loaded)
+        self.assertIn('deferred.resolve(_activeNodes().slice(0, _pageSize));', loaded)
+        self.assertIn('_pagedFilterTest = null;', _block(script, 'function _clearPaginatedFilter() {'))
 
     def test_deselect_all_still_clears_every_row(self):
         """The decision: hidden rows' ticks go too, in either kind of grid."""
