@@ -8,6 +8,7 @@
 
 
 {% include 'cards/standard/_cards_on_ready.html' %}
+{% include 'cards/standard/_details_request.html' %}
 <script>
     var last_loaded_entry_id = null;
 
@@ -22,7 +23,7 @@
         {% if modal %}
             django_modal.send_inputs({'button': '{{ details_button_action_name }}', 'entry_id': entry_id})
         {% else %}
-            ajax_helpers.post_json({'data': {'button': '{{ details_button_action_name }}', 'entry_id': entry_id}});
+            window.cards_post_details({'button': '{{ details_button_action_name }}', 'entry_id': entry_id});
         {% endif %}
     }
 
@@ -35,7 +36,7 @@
         {% if modal %}
             django_modal.send_inputs({'button': '{{ details_empty_button_action_name }}'})
         {% else %}
-            ajax_helpers.post_json({'data': {'button': '{{ details_empty_button_action_name }}'}});
+            window.cards_post_details({'button': '{{ details_empty_button_action_name }}'});
         {% endif %}
     }
 
