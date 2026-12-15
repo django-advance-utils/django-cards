@@ -8,19 +8,57 @@
    put the opening entry's details under the row the user had just picked -- and the details
    card's own actions with them, so an Edit pressed there edited the wrong entry.
 
+   The check is made when the reply is drawn, not when it arrives. While the page is busy (a
+   modal opening or closing) ajax_helpers holds commands back and tries again later, so a reply
+   that passed the check on arrival could still be drawn after a later pick's. The guard waits
+   out a busy page itself, as often as ajax_helpers looks (window.ajax_helpers_busy_poll_ms, else
+   every 100ms), and checks again each time.
+
+   A reply whose commands fail is handed to ajax_helpers.request_failed, where the helpers have
+   one, with the reply's xhr, and then thrown on. post_json's own handling reports it the same way
+   but holds a failure back while the page is being left; that hold is the helpers' own and is not
+   reachable from here, so a failure in the moment the page goes is shown at once.
+
    One count for the page, not one per card: every list and tree card fills the same details
    card. Guarded so several cards on one page define it once. */
 window.cards_post_details = window.cards_post_details || (function () {
     var latest = 0;
+
+    function busy_poll_ms() {
+        var ms = window.ajax_helpers_busy_poll_ms;
+        return typeof (ms) === 'number' && ms >= 0 ? ms : 100;
+    }
+
     return function (data) {
         var request = ++latest;
         ajax_helpers.post_json({
             'data': data,
-            'success': function (response) {
-                // A later pick's reply is the one to draw; this one is dropped whole.
-                if (request === latest && typeof (response) === 'object') {
-                    ajax_helpers.process_commands(response);
+            'success': function (response, status, xhr) {
+                function draw() {
+                    // A later pick's reply is the one to draw; this one is dropped whole.
+                    if (request !== latest || typeof (response) !== 'object' || response === null) {
+                        return;
+                    }
+                    if (ajax_helpers.ajax_busy) {
+                        window.setTimeout(draw, busy_poll_ms());
+                        return;
+                    }
+                    try {
+                        ajax_helpers.process_commands(response);
+                    } catch (e) {
+                        if (typeof (ajax_helpers.request_failed) === 'function') {
+                            try {
+                                ajax_helpers.request_failed(xhr || null, 'commands',
+                                    {'method': 'post', 'url': String(ajax_helpers.window_location)});
+                            } catch (report_error) {
+                                // A page's own request_failed that throws must not hide the reply's error.
+                                console.error(report_error);
+                            }
+                        }
+                        throw e;
+                    }
                 }
+                draw();
             }
         });
     };
