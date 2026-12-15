@@ -917,8 +917,15 @@ to show and a parent -- a mail folder holding sub-folders -- could not be opened
 Picking an entry in a list or a tree posts for its details, and the replies come back in whatever order
 the server finishes them. Both cards post through `window.cards_post_details` (`_details_request.html`),
 which draws a reply only if no entry has been asked for since; an earlier one arriving late is dropped
-whole. A list card in a modal sends the modal its inputs instead, synchronously, so it never has two
-requests out.
+whole. The check is made when the reply is drawn: while the page is busy (`ajax_helpers.ajax_busy`, a
+modal opening or closing) the reply waits, looking again as often as ajax_helpers does
+(`window.ajax_helpers_busy_poll_ms`, else every 100ms). A reply whose commands fail goes to
+`ajax_helpers.request_failed`, where the helpers have one, and is then thrown on. A list card in a modal
+sends the modal its inputs instead (`django_modal.send_inputs`), and its replies are not checked.
+
+**Fixed in 1.9.14.** 1.9.13 checked a reply when it arrived, so one held back by a busy page could still
+be drawn after a later pick's; and since the guard handed `post_json` a success of its own, a reply whose
+commands failed was only logged, without the notice the fetch-based helpers show.
 
 **Fixed in 1.9.13.** The page opens on an entry and asks for its details once the document is ready, so
 an entry picked before that reply arrived had two requests out at once. When the first reply landed
