@@ -207,6 +207,16 @@ async function main() {
     p.pick(1); p.reply(0, [{'function': 'boom'}]);
     out.failing_without_request_failed = {failures: p.failures, thrown: p.thrown};
 
+    // A page's own request_failed that throws: its error is logged, and the reply's is still thrown on.
+    p = page(true);
+    p.helpers.request_failed = () => { throw new Error('report broke'); };
+    const logged = [];
+    const console_error = console.error;
+    console.error = (e) => logged.push(e.message);
+    p.pick(1); p.reply(0, [{'function': 'boom'}]);
+    console.error = console_error;
+    out.failing_report = {logged: logged, thrown: p.thrown};
+
     p = page(true);
     p.pick(1); p.posts[0].success('not commands', 'success', {status: 200});
     out.not_commands = p.drawn;
@@ -252,6 +262,9 @@ class TestTheGuardInNode(SimpleTestCase):
     def test_a_reply_whose_commands_fail_is_reported_and_thrown_on(self):
         self.assertEqual(self.results['failing_with_request_failed'],
                          {'failures': [['commands', 'post', '/list/1', 200]], 'thrown': ['boom']})
+
+    def test_a_request_failed_that_throws_does_not_hide_the_replys_error(self):
+        self.assertEqual(self.results['failing_report'], {'logged': ['report broke'], 'thrown': ['boom']})
 
     def test_without_request_failed_it_is_only_thrown_on(self):
         self.assertEqual(self.results['failing_without_request_failed'], {'failures': [], 'thrown': ['boom']})
