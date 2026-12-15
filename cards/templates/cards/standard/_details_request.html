@@ -1,0 +1,28 @@
+<script>
+/* Ask for an entry's details, and draw the reply only if no entry has been asked for since.
+
+   A list or tree card asks again each time an entry is picked, and the replies come back in
+   whatever order the server finishes them. The page opens on an entry and asks for its details
+   as soon as the document is ready, so an entry picked before that reply arrives sends a second
+   request while the first is still out. Drawn in arrival order, a first reply landing second
+   put the opening entry's details under the row the user had just picked -- and the details
+   card's own actions with them, so an Edit pressed there edited the wrong entry.
+
+   One count for the page, not one per card: every list and tree card fills the same details
+   card. Guarded so several cards on one page define it once. */
+window.cards_post_details = window.cards_post_details || (function () {
+    var latest = 0;
+    return function (data) {
+        var request = ++latest;
+        ajax_helpers.post_json({
+            'data': data,
+            'success': function (response) {
+                // A later pick's reply is the one to draw; this one is dropped whole.
+                if (request === latest && typeof (response) === 'object') {
+                    ajax_helpers.process_commands(response);
+                }
+            }
+        });
+    };
+})();
+</script>

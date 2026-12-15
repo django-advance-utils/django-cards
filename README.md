@@ -912,6 +912,19 @@ neither is a group when it has children. The first load on opening the page foll
 **Fixed in 1.8.6.** The tree took every node with children for a group, so a node that is both a thing
 to show and a parent -- a mail folder holding sub-folders -- could not be opened; `is_group` is new.
 
+### Only the latest pick's details are drawn
+
+Picking an entry in a list or a tree posts for its details, and the replies come back in whatever order
+the server finishes them. Both cards post through `window.cards_post_details` (`_details_request.html`),
+which draws a reply only if no entry has been asked for since; an earlier one arriving late is dropped
+whole. A list card in a modal sends the modal its inputs instead, synchronously, so it never has two
+requests out.
+
+**Fixed in 1.9.13.** The page opens on an entry and asks for its details once the document is ready, so
+an entry picked before that reply arrived had two requests out at once. When the first reply landed
+second, the details card showed the entry the page opened on under the row just picked, with that
+entry's details menu, so an Edit pressed there edited the wrong entry.
+
 ---
 
 ## Datatables

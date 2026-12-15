@@ -1,4 +1,5 @@
-{% load django_cards_tags %}<script>
+{% load django_cards_tags %}{% include 'cards/standard/_details_request.html' %}
+<script>
     function load_details(entry_id) {
         var active = document.querySelectorAll('.cards-list-group-item.active');
         for (var i = 0; i < active.length; i++) {
@@ -6,7 +7,7 @@
         }
         var item = document.getElementById('list_' + entry_id);
         if (item) item.classList.add('active');
-        ajax_helpers.post_json({'data': {'button': '{{ details_button_action_name }}', 'entry_id': entry_id}});
+        window.cards_post_details({'button': '{{ details_button_action_name }}', 'entry_id': entry_id});
     }
 </script>
 <div class="{{ card_css_class }}" id="{{ card.code }}" data-title="">
