@@ -1289,10 +1289,16 @@ window._treegridInit = window._treegridInit || function(CFG) {
     // Putting a snapshot back (see "Restore state captured before a rebuild" in init).
 
     // A column filter is kept by the field its column shows, so a redraw that adds, drops or moves
-    // a column puts it back under the same heading. A column with no field is kept by its place.
+    // a column puts it back under the same heading. Two columns showing one field are told apart by
+    // which of them it is; a column with no field is kept by its place.
     function _columnKey(idx) {
         var col = COLUMNS[idx];
-        return col && col.field ? 'field:' + col.field : 'index:' + idx;
+        if (!col || !col.field) return 'index:' + idx;
+        var nth = 0;
+        for (var i = 0; i < idx; i++) {
+            if (COLUMNS[i] && COLUMNS[i].field === col.field) nth++;
+        }
+        return 'field:' + col.field + (nth ? ':' + nth : '');
     }
 
     // A select is given a value only while it still offers it; one it no longer offers is let go.
@@ -1451,6 +1457,10 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 _populateAutoFilters();
                 if (place) _restoreColumnFilters(place.columns || {});
                 _populateHtmlFilters();
+                // Every row opened. A grid that is not paged is opened before its filters go back:
+                // fancytree marks each group a filter opens, and closes it again when the filter is
+                // cleared. A paged grid is opened below, once its page is loaded afresh, closed.
+                if (EXPAND_ALL && !PAGINATION) data.tree.expandAll(true);
                 if (place) {
                     _dropUnofferedHtmlFilters();
                     _searchTerm = place.search || '';
@@ -1467,11 +1477,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
                         _loadPage(Math.min(Math.max(1, parseInt(place.page, 10) || 1), lastPage));
                     }
                 }
-                // Every row opened once the rows are those the grid goes on with: a paged grid's
-                // page, loaded afresh above, comes in closed.
-                if (EXPAND_ALL) {
-                    data.tree.expandAll(true);
-                }
+                if (EXPAND_ALL && PAGINATION) data.tree.expandAll(true);
                 if (saved) {
                     saved.expanded.forEach(function (k) {
                         var n = data.tree.getNodeByKey(k);

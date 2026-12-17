@@ -193,9 +193,17 @@ class TestInitPutsThePlaceBack(TestCase):
 
     def test_expand_all_opens_the_rows_of_the_page_put_back(self):
         """A paged grid's page is loaded afresh, its rows closed: opened before it, they were closed again."""
-        self.assertEqual(self.init.count('data.tree.expandAll(true);'), 1)
-        self.assertLess(self._at('_loadPage(Math.min('), self._at('data.tree.expandAll(true);'))
-        self.assertLess(self._at('data.tree.expandAll(true);'), self._at('saved.expanded.forEach('))
+        self.assertEqual(self.init.count('data.tree.expandAll(true);'), 2)
+        paged = self._at('if (EXPAND_ALL && PAGINATION) data.tree.expandAll(true);')
+        self.assertLess(self._at('_loadPage(Math.min('), paged)
+        self.assertLess(paged, self._at('saved.expanded.forEach('))
+
+    def test_a_grid_not_paged_is_opened_before_its_filters_go_back(self):
+        """fancytree marks each group a filter opens and closes it when the filter is cleared: a group opened only by
+        the filter put back, one the snapshot never saw open, closed on Clear."""
+        unpaged = self._at('if (EXPAND_ALL && !PAGINATION) data.tree.expandAll(true);')
+        self.assertLess(self._at('_populateHtmlFilters();'), unpaged)
+        self.assertLess(unpaged, self._at('_applyFilters();'))
 
     def test_a_hidden_facet_value_no_row_holds_is_let_go_before_the_filters_apply(self):
         self.assertLess(self._at('buildJsFilters();'), self._at('if (place) _dropUnofferedFacets();'))
@@ -484,6 +492,13 @@ for (const offered of [false, true]) {
     out[offered ? 'columns_moved_offered' : 'columns_moved'] = after.controls.map(c => c.value);
 }
 
+// Two columns showing one field are told apart; a column with no field goes by its place.
+{
+    const g = grid(true);
+    g.COLUMNS = [{field: 'title'}, {field: 'code'}, {title: 'No field'}, {field: 'code'}];
+    out.column_keys = [0, 1, 2, 3, 9].map(i => g._columnKey(i));
+}
+
 // A hidden facet value no row holds now is let go; a lazy grid, whose rows are not all loaded, keeps it.
 {
     const g = grid(true);
@@ -592,6 +607,11 @@ class TestTheComposedFilterInNode(TestCase):
         """The title column moved last: its filter follows it. The finish select now first offers no Chrome."""
         self.assertEqual(self.results['columns_moved'], ['', '', 'Hinge'])
         self.assertEqual(self.results['columns_moved_offered'], ['Chrome', '', 'Hinge'])
+
+    def test_two_columns_of_one_field_keep_their_own_filters(self):
+        self.assertEqual(
+            self.results['column_keys'], ['field:title', 'field:code', 'index:2', 'field:code:1', 'index:9']
+        )
 
     def test_a_hidden_facet_value_no_row_holds_is_let_go(self):
         self.assertEqual(self.results['facets_kept'], {'finish': {'Brass': True}})
