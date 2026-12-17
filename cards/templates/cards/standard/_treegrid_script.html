@@ -58,6 +58,36 @@ window._treegridInit = window._treegridInit || function(CFG) {
     // Keys to pre-select on load (from DEFAULT_SELECTED or restored from existing field value).
     // Also used to re-apply selections when lazy children are loaded.
     var _ffSelectedKeys = {};
+    // The form field's edits, reorders and moves, read back into the grid's own state: from a form
+    // drawn again after a validation error, or a card the server drew again. Returns what the field
+    // held, for the rows it had ticked.
+    function _readFormField() {
+        var existingVal = $('[name="' + FORM_FIELD + '"]').val();
+        var parsedField = null;
+        if (existingVal) {
+            try {
+                parsedField = JSON.parse(existingVal);
+                // Restore edits keyed by "nodeKey:field"
+                if (parsedField.edits && Array.isArray(parsedField.edits)) {
+                    parsedField.edits.forEach(function(edit) {
+                        _ffEdits[edit.key + ':' + edit.field] = edit;
+                    });
+                }
+                // Restore reorders keyed by parent key
+                if (parsedField.reorders && Array.isArray(parsedField.reorders)) {
+                    parsedField.reorders.forEach(function(reorder) {
+                        _ffReorders[reorder.parent_key || '__root__'] = reorder;
+                    });
+                }
+                // Restore drag-drop moves (ordered list)
+                if (parsedField.moves && Array.isArray(parsedField.moves)) {
+                    _ffMoves = parsedField.moves;
+                }
+            } catch (e) {}
+        }
+        return parsedField;
+    }
+
     function _writeFormField() {
         if (!FORM_FIELD) return;
         var state = {
@@ -81,6 +111,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
     var _pagedFilterTest = null; // the test that made _filteredNodes, re-run over a reload's rows
     var _filterTerm = '';       // global search term for highlight
     var _filterColTerms = {};   // {colIdx: term} for column-specific highlight
+    var _searchTerm = '';       // the search in force: the search box as it was when last applied
     // Side-panel JS filter state: {field: {value: true, ...}} where present = deselected (hidden)
     var _jsFilterActive = {};
     // Cross-page selection tracking (only used when PAGINATION && CHECKBOX)
@@ -166,8 +197,29 @@ window._treegridInit = window._treegridInit || function(CFG) {
         columns: COLUMNS,
         nodeColumnIdx: NODE_COLUMN,
         tdOffset: TD_OFFSET,
-        getSelectedKeys: getSelectedKeys
+        getSelectedKeys: getSelectedKeys,
+        snapshotState: _snapshotState
     };
+
+    // What treegrid_snapshot_state keeps of this grid beyond its rows. The command is shared by
+    // every grid on the page and cannot see into one, so each grid hands over what only it holds:
+    // the facets, each column filter's value by column, the search in force, the page, and the
+    // rows ticked on every page of a paged grid. All copies, so the grid going on cannot change them.
+    function _snapshotState() {
+        var columns = {};
+        $('#' + CARD_CODE + '_table .treegrid-col-filter').each(function() {
+            var val = $(this).val();
+            if (val) columns[_columnKey($(this).data('col-idx'))] = val;
+        });
+        return {
+            facets: $.extend(true, {}, _jsFilterActive),
+            columns: columns,
+            search: _searchTerm,
+            page: _currentPage,
+            pagedSelected: $.extend({}, _pagedSelectedKeys),
+            childSelectionCounts: $.extend({}, _childSelectionCounts)
+        };
+    }
 
     // Register ajax_helpers commands (once)
     if (ajax_helpers.command_functions && !ajax_helpers.command_functions.reload_treegrid) {
@@ -297,6 +349,8 @@ window._treegridInit = window._treegridInit || function(CFG) {
             node.moveTo(target, command.mode || 'child');
         };
 
+        // Sent just before a grid's card is replaced by one drawn afresh: the new grid's init
+        // puts back where the reader was (see "Restore state captured before a rebuild").
         ajax_helpers.command_functions.treegrid_snapshot_state = function (command) {
             var tree = $.ui.fancytree.getTree('#' + command.card + '_table');
             if (!tree) return;
@@ -308,10 +362,14 @@ window._treegridInit = window._treegridInit || function(CFG) {
             var an = tree.getActiveNode();
             if (an) activeKey = an.key;
             var $scroll = $('#' + command.card + '_table').closest('[style*="overflow"]');
-            window._treegridState[command.card] = {
+            var state = {
                 expanded: expanded, selected: selected, activeKey: activeKey,
                 scrollTop: $scroll.length ? $scroll.scrollTop() : 0
             };
+            // The filters, the page and the ticks on other pages live in the grid's own closure.
+            var reg = window._treegridRegistry[command.card];
+            if (reg && reg.snapshotState) state.place = reg.snapshotState();
+            window._treegridState[command.card] = state;
         };
     }
 
@@ -1150,30 +1208,166 @@ window._treegridInit = window._treegridInit || function(CFG) {
         }
     }
 
-    function _applyJsFilters() {
-        var hasActive = _hasActiveJsFilters();
+    // The column filters in force, read from the header's controls: [{colIdx, val, fixed}].
+    function _columnFilters() {
+        var filters = [];
+        $('#' + CARD_CODE + '_table .treegrid-col-filter').each(function() {
+            var val = String($(this).val() || '').trim().toLowerCase();
+            if (!val) return;
+            // fixed: a select whose options the column's filter_options listed
+            // (filled from the rows when it carries data-auto-options).
+            var fixed = $(this).is('select') && !$(this).is('[data-auto-options]');
+            filters.push({colIdx: parseInt($(this).data('col-idx')), val: val, fixed: fixed});
+        });
+        return filters;
+    }
+
+    // The column filters, the facets and the search narrow the grid together: a row is shown
+    // only while it passes all three. This is what every one of them holds now -- the column
+    // filters as their controls show them, the facets as _jsFilterActive has them, and the
+    // search as last applied (the box filters on Enter or its button, not as it is typed in).
+    function _filterState() {
+        var search = _searchTerm;
+        return {
+            cols: _columnFilters(), facets: _hasActiveJsFilters(),
+            search: search, lower: search.toLowerCase()
+        };
+    }
+
+    // The half of the test both kinds of grid share: the column filters and the facets. Each
+    // adds the search as it matches it.
+    function _nodePassesFilters(node, state) {
+        if (state.cols.length && !_nodeMatchesColFilters(node, state.cols)) return false;
+        return !state.facets || _nodeMatchesJsFilters(node);
+    }
+
+    // Every filter control's handler changes its own state and calls this, which applies the
+    // three together, so the control used last never undoes the others. A paged grid filters
+    // its rows in memory and its search matches every value a row holds; a grid that is not
+    // paged is filtered by fancytree, and its search matches a row's title and marks it there.
+    function _applyFilters() {
+        var state = _filterState();
+        var active = state.cols.length || state.facets || state.search;
+        var count = 0;
         if (PAGINATION) {
-            var lower = _filterTerm;
-            var hasSearch = lower && lower.length > 0;
-            if (!hasActive && !hasSearch) {
-                _filteredNodes = null;
-                _pagedFilterTest = null;
-                _loadPage(1);
+            if (!active) {
+                _clearPaginatedFilter();
             } else {
-                _applyPaginatedFilter(function(n) {
-                    return _nodeMatchesJsFilters(n) && (!hasSearch || _nodeMatchesGlobal(n, lower));
-                });
+                // Set before the rows are drawn, which marks them: the search wherever it is
+                // found, and each column's own term in its column.
+                _filterTerm = state.lower;
+                _filterColTerms = {};
+                state.cols.forEach(function(f) { _filterColTerms[f.colIdx] = f.val; });
+                count = _applyPaginatedFilter(function(n) {
+                    return _nodePassesFilters(n, state) && (!state.search || _nodeMatchesGlobal(n, state.lower));
+                }).length;
             }
         } else {
             var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
             if (!tree) return;
-            if (hasActive) {
-                tree.filterNodes(function(node) { return _nodeMatchesJsFilters(node); }, {autoExpand: FILTER_AUTO_EXPAND});
-            } else {
+            if (!active) {
                 tree.clearFilter();
+            } else {
+                // A function, not the string: fancytree matches a string against the raw
+                // title and decodes it only when it holds a tag, so an escaped title
+                // ("O&#x27;Neill") never matched what the reader typed. Given a function
+                // it highlights nothing either, so the match is marked here.
+                count = tree.filterNodes(function(node) {
+                    if (!_nodePassesFilters(node, state)) return false;
+                    if (state.search) {
+                        if (_htmlFilterKey(node.title).toLowerCase().indexOf(state.lower) === -1) return false;
+                        node.titleWithHighlight = _highlightInHtml(node.title, state.search);
+                    }
+                    return true;
+                }, {autoExpand: FILTER_AUTO_EXPAND});
             }
         }
+        $('#' + CARD_CODE + '_matches').text(state.search ? '(' + count + ' matches)' : '');
         updateInfo();
+    }
+
+    // Putting a snapshot back (see "Restore state captured before a rebuild" in init).
+
+    // A column filter is kept by the field its column shows, so a redraw that adds, drops or moves
+    // a column puts it back under the same heading. Two columns showing one field are told apart by
+    // which of them it is; a column with no field is kept by its place.
+    function _columnKey(idx) {
+        var col = COLUMNS[idx];
+        if (!col || !col.field) return 'index:' + idx;
+        var nth = 0;
+        for (var i = 0; i < idx; i++) {
+            if (COLUMNS[i] && COLUMNS[i].field === col.field) nth++;
+        }
+        return 'field:' + col.field + (nth ? ':' + nth : '');
+    }
+
+    // A select is given a value only while it still offers it; one it no longer offers is let go.
+    function _restoreColumnFilters(columns) {
+        $('#' + CARD_CODE + '_table .treegrid-col-filter').each(function() {
+            var $el = $(this);
+            var val = columns[_columnKey($el.data('col-idx'))];
+            if (val == null) return;
+            if ($el.is('select') && !$el.find('option').filter(function() { return this.value === val; }).length) return;
+            $el.val(val);
+        });
+    }
+
+    // A swatch dropdown's value is a hidden input, which takes any value: one its menu no longer
+    // offers is let go too. Run once the menus are filled.
+    function _dropUnofferedHtmlFilters() {
+        $('#' + CARD_CODE + '_table .treegrid-html-filter').each(function() {
+            var $input = $(this).find('input.treegrid-col-filter');
+            var val = $input.val();
+            if (!val) return;
+            var offered = $(this).find('.treegrid-html-filter-item').filter(function() {
+                return $(this).attr('data-value') === val;
+            }).length;
+            if (!offered) {
+                $input.val('');
+                $(this).find('.treegrid-html-filter-label').html('&nbsp;');
+            }
+        });
+    }
+
+    // A facet value hidden before the redraw that no row holds now has no checkbox to show it
+    // hidden, and would go on filtering the grid with nothing to say so: it is let go. Only where
+    // the grid holds every row: a lazy grid's rows not yet loaded may hold it.
+    function _dropUnofferedFacets() {
+        if (DATA_MODE !== 'static' && !(PAGINATION && _allNodes.length)) return;
+        var $panel = $('#' + CARD_CODE + '_js_filter_panel');
+        if (!$panel.length) return;
+        Object.keys(_jsFilterActive).forEach(function(field) {
+            var offered = {};
+            $panel.find('.treegrid-js-filter-block[data-field="' + field + '"] input[type="checkbox"]').each(function() {
+                offered[$(this).val()] = true;
+            });
+            Object.keys(_jsFilterActive[field]).forEach(function(v) {
+                if (!offered[v]) delete _jsFilterActive[field][v];
+            });
+        });
+    }
+
+    // Every key in a grid's own rows, its rows' rows included.
+    function _staticKeys(nodes, into) {
+        (nodes || []).forEach(function(n) {
+            into[n.key] = true;
+            _staticKeys(n.children, into);
+        });
+        return into;
+    }
+
+    // The rows ticked on every page of a paged grid. A key the grid's own rows no longer hold
+    // is let go; rows the server sends (ajax or url) are its to check, so their keys are kept.
+    function _restorePagedSelection(place) {
+        var selected = $.extend({}, place.pagedSelected);
+        var counts = $.extend({}, place.childSelectionCounts);
+        if (DATA_MODE === 'static') {
+            var known = _staticKeys(STATIC_DATA, Object.create(null));
+            Object.keys(selected).forEach(function(k) { if (!known[k]) delete selected[k]; });
+            Object.keys(counts).forEach(function(k) { if (!known[k]) delete counts[k]; });
+        }
+        _pagedSelectedKeys = selected;
+        _childSelectionCounts = counts;
     }
 
     function getLazyLoad() {
@@ -1246,24 +1440,68 @@ window._treegridInit = window._treegridInit || function(CFG) {
             init: function(event, data) {
                 if (DATA_MODE === 'static' && PAGINATION) _updatePaginationUI();
                 updateInfo();
-                buildJsFilters();
-                _populateAutoFilters();
-                _populateHtmlFilters();
-                if (EXPAND_ALL) {
-                    data.tree.expandAll(true);
-                }
-                // Restore state captured before a rebuild (set by treegrid_snapshot_state)
+                // Restore state captured before a rebuild (set by treegrid_snapshot_state). The
+                // filters go back into their controls as each control is drawn: the facets before
+                // buildJsFilters draws a checkbox for each from _jsFilterActive, the column filters
+                // once a select has its options and before a swatch dropdown is labelled from its
+                // hidden input. Then they are applied once, together.
                 var saved = window._treegridState[CARD_CODE];
+                if (saved) delete window._treegridState[CARD_CODE];
+                var place = saved && saved.place;
+                // A form field's edits, reorders and moves are read back first: a row ticked with
+                // events below writes the field, over what it held.
+                var parsedField = FORM_FIELD ? _readFormField() : null;
+                if (place) _jsFilterActive = $.extend(true, {}, place.facets);
+                buildJsFilters();
+                if (place) _dropUnofferedFacets();
+                _populateAutoFilters();
+                if (place) _restoreColumnFilters(place.columns || {});
+                _populateHtmlFilters();
+                // Every row opened. A grid that is not paged is opened before its filters go back:
+                // fancytree marks each group a filter opens, and closes it again when the filter is
+                // cleared. A paged grid is opened below, once its page is loaded afresh, closed.
+                if (EXPAND_ALL && !PAGINATION) data.tree.expandAll(true);
+                if (place) {
+                    _dropUnofferedHtmlFilters();
+                    _searchTerm = place.search || '';
+                    $('#' + CARD_CODE + '_filter_input').val(_searchTerm);
+                    // With nothing to put back the grid is left as it was drawn.
+                    var restored = _filterState();
+                    if (restored.cols.length || restored.facets || restored.search) _applyFilters();
+                    if (PAGINATION && CHECKBOX) _restorePagedSelection(place);
+                    // The page it was on, or the last there is now. _loadPage ticks the page's
+                    // rows from _pagedSelectedKeys. Only a grid whose rows are paged in memory:
+                    // url data is not, and a page of nothing would empty it.
+                    if (PAGINATION && _allNodes.length) {
+                        var lastPage = Math.max(1, Math.ceil(_activeNodes().length / _pageSize));
+                        _loadPage(Math.min(Math.max(1, parseInt(place.page, 10) || 1), lastPage));
+                    }
+                }
+                if (EXPAND_ALL && PAGINATION) data.tree.expandAll(true);
                 if (saved) {
-                    delete window._treegridState[CARD_CODE];
                     saved.expanded.forEach(function (k) {
                         var n = data.tree.getNodeByKey(k);
                         if (n) n.setExpanded(true, {noAnimation: true, noEvents: true});
                     });
-                    saved.selected.forEach(function (k) {
-                        var n = data.tree.getNodeByKey(k);
-                        if (n) n.setSelected(true, {noEvents: true});
-                    });
+                    if (PAGINATION && CHECKBOX) {
+                        // A paged grid's ticks are _pagedSelectedKeys, every page's: the count
+                        // and the needs_selection buttons read them, not the rows on screen. The
+                        // snapshot's were put back above, and _loadPage has ticked the ones on
+                        // this page. A snapshot without them has only the rows ticked on its
+                        // page. Either way a row on screen not yet ticked is ticked as a reader's
+                        // click ticks it, so the select handler adds it to _pagedSelectedKeys. A
+                        // row ticked only because its parent is comes with the parent.
+                        var ticks = place ? Object.keys(_pagedSelectedKeys) : saved.selected;
+                        ticks.forEach(function (k) {
+                            var n = data.tree.getNodeByKey(k);
+                            if (n && !n.isSelected()) n.setSelected(true);
+                        });
+                    } else {
+                        saved.selected.forEach(function (k) {
+                            var n = data.tree.getNodeByKey(k);
+                            if (n) n.setSelected(true, {noEvents: true});
+                        });
+                    }
                     if (saved.activeKey) {
                         var a = data.tree.getNodeByKey(saved.activeKey);
                         if (a) a.setActive(true, {noEvents: true, noFocus: true});
@@ -1282,32 +1520,8 @@ window._treegridInit = window._treegridInit || function(CFG) {
                     }
                 }
                 if (FORM_FIELD) {
-                    // Restore edits/reorders/selections from existing field value
-                    // (e.g. re-rendering after a form validation error).
-                    var existingVal = $('[name="' + FORM_FIELD + '"]').val();
-                    var parsedField = null;
-                    if (existingVal) {
-                        try {
-                            parsedField = JSON.parse(existingVal);
-                            // Restore edits keyed by "nodeKey:field"
-                            if (parsedField.edits && Array.isArray(parsedField.edits)) {
-                                parsedField.edits.forEach(function(edit) {
-                                    _ffEdits[edit.key + ':' + edit.field] = edit;
-                                });
-                            }
-                            // Restore reorders keyed by parent key
-                            if (parsedField.reorders && Array.isArray(parsedField.reorders)) {
-                                parsedField.reorders.forEach(function(reorder) {
-                                    _ffReorders[reorder.parent_key || '__root__'] = reorder;
-                                });
-                            }
-                            // Restore drag-drop moves (ordered list)
-                            if (parsedField.moves && Array.isArray(parsedField.moves)) {
-                                _ffMoves = parsedField.moves;
-                            }
-                        } catch (e) {}
-                    }
-                    // Re-apply edits visually to already-loaded nodes
+                    // What the field held (read back at the top: e.g. a form drawn again after a
+                    // validation error). Re-apply edits visually to already-loaded nodes
                     if (Object.keys(_ffEdits).length > 0) {
                         var editsByNode = {};
                         Object.values(_ffEdits).forEach(function(edit) {
@@ -1853,36 +2067,9 @@ window._treegridInit = window._treegridInit || function(CFG) {
             $('#' + CARD_CODE + '_table').on('keydown', '.treegrid-col-filter', function(e) {
                 e.stopPropagation();
             });
+            // With the facets and the search: _applyFilters reads every column's control itself.
             $('#' + CARD_CODE + '_table').on('keyup change', '.treegrid-col-filter', function() {
-                var filters = [];
-                $('#' + CARD_CODE + '_table .treegrid-col-filter').each(function() {
-                    var val = $(this).val().trim().toLowerCase();
-                    var colIdx = parseInt($(this).data('col-idx'));
-                    if (val) {
-                        // fixed: a select whose options the column's filter_options listed
-                        // (filled from the rows when it carries data-auto-options).
-                        var fixed = $(this).is('select') && !$(this).is('[data-auto-options]');
-                        filters.push({colIdx: colIdx, val: val, fixed: fixed});
-                    }
-                });
-                if (filters.length === 0) {
-                    if (PAGINATION) {
-                        _clearPaginatedFilter();
-                    } else {
-                        $.ui.fancytree.getTree('#' + CARD_CODE + '_table').clearFilter();
-                    }
-                } else {
-                    if (PAGINATION) {
-                        _filterTerm = '';
-                        _filterColTerms = {};
-                        filters.forEach(function(f) { _filterColTerms[f.colIdx] = f.val; });
-                        _applyPaginatedFilter(function(n) { return _nodeMatchesColFilters(n, filters); });
-                    } else {
-                        var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
-                        tree.filterNodes(function(node) { return _nodeMatchesColFilters(node, filters); }, {autoExpand: FILTER_AUTO_EXPAND});
-                    }
-                }
-                updateInfo();
+                _applyFilters();
             });
 
             // Custom HTML (swatch) dropdown: open/close, select, outside-click
@@ -1918,14 +2105,14 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 } else {
                     _jsFilterActive[field][val] = true;
                 }
-                _applyJsFilters();
+                _applyFilters();
             });
             $('#' + CARD_CODE + '_js_filter_panel').on('click', '.treegrid-jsf-clear-field', function(e) {
                 e.preventDefault();
                 var field = $(this).data('field');
                 _jsFilterActive[field] = {};
                 $('#' + CARD_CODE + '_js_filter_panel .treegrid-js-filter-block[data-field="' + field + '"] input[type="checkbox"]').prop('checked', true);
-                _applyJsFilters();
+                _applyFilters();
             });
             $('#' + CARD_CODE + '_js_filter_panel').on('click', '.treegrid-jsf-deselect-field', function(e) {
                 e.preventDefault();
@@ -1935,51 +2122,15 @@ window._treegridInit = window._treegridInit || function(CFG) {
                     _jsFilterActive[field][$(this).val()] = true;
                     $(this).prop('checked', false);
                 });
-                _applyJsFilters();
+                _applyFilters();
             });
         }
 
-        // Global filter controls
+        // Global filter controls. The search box filters on Enter or its button, with the
+        // column filters and the facets; Clear takes the search away and leaves them in force.
         function applyFilter() {
-            var val = $('#' + CARD_CODE + '_filter_input').val().trim();
-            if (val) {
-                if (PAGINATION) {
-                    var lower = val.toLowerCase();
-                    _filterTerm = lower;
-                    _filterColTerms = {};
-                    var matched = _applyPaginatedFilter(function(n) {
-                        return _nodeMatchesGlobal(n, lower) && _nodeMatchesJsFilters(n);
-                    });
-                    $('#' + CARD_CODE + '_matches').text('(' + matched.length + ' matches)');
-                } else {
-                    var tree = $.ui.fancytree.getTree('#' + CARD_CODE + '_table');
-                    // A function, not the string: fancytree matches a string against the raw
-                    // title and decodes it only when it holds a tag, so an escaped title
-                    // ("O&#x27;Neill") never matched what the reader typed. Given a function
-                    // it highlights nothing either, so the match is marked here.
-                    var lowerVal = val.toLowerCase();
-                    var count = tree.filterNodes(function(node) {
-                        if (_htmlFilterKey(node.title).toLowerCase().indexOf(lowerVal) === -1) return false;
-                        node.titleWithHighlight = _highlightInHtml(node.title, val);
-                        return true;
-                    }, {autoExpand: FILTER_AUTO_EXPAND});
-                    $('#' + CARD_CODE + '_matches').text('(' + count + ' matches)');
-                }
-            } else {
-                if (PAGINATION) {
-                    _filterTerm = '';
-                    _filterColTerms = {};
-                    if (_hasActiveJsFilters()) {
-                        _applyJsFilters();
-                    } else {
-                        _clearPaginatedFilter();
-                    }
-                } else {
-                    $.ui.fancytree.getTree('#' + CARD_CODE + '_table').clearFilter();
-                }
-                $('#' + CARD_CODE + '_matches').text('');
-            }
-            updateInfo();
+            _searchTerm = String($('#' + CARD_CODE + '_filter_input').val() || '').trim();
+            _applyFilters();
         }
 
         $('#' + CARD_CODE + '_filter_btn').on('click', applyFilter);
@@ -1988,19 +2139,8 @@ window._treegridInit = window._treegridInit || function(CFG) {
         });
         $('#' + CARD_CODE + '_filter_clear').on('click', function() {
             $('#' + CARD_CODE + '_filter_input').val('');
-            if (PAGINATION) {
-                _filterTerm = '';
-                _filterColTerms = {};
-                if (_hasActiveJsFilters()) {
-                    _applyJsFilters();
-                } else {
-                    _clearPaginatedFilter();
-                }
-            } else {
-                $.ui.fancytree.getTree('#' + CARD_CODE + '_table').clearFilter();
-            }
-            $('#' + CARD_CODE + '_matches').text('');
-            updateInfo();
+            _searchTerm = '';
+            _applyFilters();
         });
 
         // Expand/Collapse All

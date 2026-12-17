@@ -2086,6 +2086,135 @@ class TreegridFilteredSelectExample(MainMenu, CardMixin, TemplateView):
         return self._add(kwargs.get('selected_keys'))
 
 
+class TreegridKeepsPlaceExample(MainMenu, CardMixin, TemplateView):
+    """A grid the server draws again keeps the reader's place in it.
+
+    Redraw does what a page does after it has changed some of a grid's rows: it asks the grid
+    to note where the reader is (the treegrid_snapshot_state command), then sends the card
+    drawn afresh in its place. The new grid puts back the Finish facet, each column's filter,
+    the search, the page a paged grid was on, the rows ticked on every page, the rows opened
+    and the row picked -- so a reader working through a filtered list is not sent back to the
+    top of all of it.
+
+    The facet, the column filters and the search narrow the list together: a row is shown
+    only while it passes all three. Above: the parts in groups, filtered by fancytree, whose
+    search matches the part's name. Below: the same parts as a flat list, paged in the browser
+    and filtered in memory, whose search matches any of a row's values.
+    """
+    template_name = 'cards_examples/cards.html'
+
+    GROUPS = [
+        ('Screws', [('Screw 4 x 30', 'Zinc'), ('Screw 4 x 40', 'Zinc'), ('Screw 5 x 50', 'Brass'),
+                    ('Screw 5 x 70', 'Black'), ('Screw 6 x 80', 'Chrome'), ('Screw 6 x 100', 'Brass'),
+                    ('Screw 8 x 120', 'Black'), ('Screw 3 x 16', 'Brass')]),
+        ('Hinges', [('Butt hinge 75', 'Brass'), ('Butt hinge 100', 'Chrome'), ('Flush hinge 65', 'Zinc'),
+                    ('Parliament hinge 100', 'Black'), ('Lift-off hinge 75', 'Zinc'), ('Piano hinge 900', 'Brass'),
+                    ('Concealed hinge 35', 'Chrome'), ('Rising butt hinge 100', 'Black')]),
+        ('Handles', [('Lever handle', 'Chrome'), ('Pull handle 300', 'Black'), ('Knob 35', 'Brass'),
+                     ('Cup handle', 'Chrome'), ('Pull handle 150', 'Brass'), ('D handle 96', 'Zinc'),
+                     ('Bar handle 160', 'Black'), ('Flush pull', 'Chrome')]),
+        ('Catches', [('Ball catch', 'Brass'), ('Magnetic catch', 'Zinc'), ('Roller catch', 'Chrome'),
+                     ('Bolt 150', 'Black'), ('Hook bolt', 'Brass'), ('Cabin hook', 'Chrome'),
+                     ('Barrel bolt 100', 'Zinc'), ('Touch latch', 'Black')]),
+    ]
+
+    COLUMNS = [
+        {'title': 'Part', 'field': 'title', 'width': '32%'},
+        {'title': 'Code', 'field': 'code', 'width': '16%'},
+        {'title': 'Group', 'field': 'group', 'width': '18%', 'filter_options': True},
+        {'title': 'Finish', 'field': 'finish', 'width': '17%', 'filter_options': True},
+        # A swatch dropdown: its value is a hidden input, and a redraw puts that back too.
+        {'title': 'Colour', 'field': 'colour', 'width': '17%', 'type': 'html', 'filter_options': 'html'},
+    ]
+
+    SWATCHES = {'Brass': '#b5a642', 'Chrome': '#c0c0c0', 'Black': '#222222', 'Zinc': '#8a9a9a'}
+
+    def setup_cards(self):
+        for card_name, title, extra in (
+                ('kept_tree', 'Parts (grouped)', dict(
+                    treegrid_static_data=self._grouped('kept_tree'),
+                    treegrid_expand_all=True,
+                    treegrid_filter_auto_expand=True)),
+                ('kept_paged', 'Parts (paginated)', dict(
+                    treegrid_static_data=self._flat('kept_paged'),
+                    treegrid_pagination=True,
+                    treegrid_page_size=5))):
+            self.add_treegrid_card(
+                card_name=card_name,
+                title=title,
+                treegrid_columns=self.COLUMNS,
+                treegrid_checkbox=True,
+                treegrid_show_submit_button=False,
+                treegrid_show_column_filters=True,
+                treegrid_js_filters=[{'field': 'finish', 'title': 'Finish'}],
+                treegrid_height='420px',
+                treegrid_toolbar=[{'name': 'redraw', 'label': 'Redraw', 'icon': 'fas fa-sync-alt'}],
+                treegrid_toolbar_end=[
+                    {'name': 'add', 'label': 'Add', 'icon': 'fas fa-plus',
+                     'button_class': 'btn-primary', 'needs_selection': 1},
+                ],
+                **extra,
+            )
+            # The slot is what Redraw fills: the card goes in it whole, its scripts with it.
+            self.add_card_group(card_name, div_id=f'{card_name}_slot', div_css_class=col('col-12', self.request))
+
+    @classmethod
+    def _parts(cls):
+        n = 0
+        for group, parts in cls.GROUPS:
+            for title, finish in parts:
+                n += 1
+                yield group, n, title, finish
+
+    @classmethod
+    def _part_node(cls, prefix, group, n, title, finish):
+        colour = format_html('<span class="d-inline-block border mr-1 me-1" style="width:12px;height:12px;'
+                             'background:{}"></span>{}', cls.SWATCHES[finish], finish)
+        return {'title': title, 'key': f'{prefix}_{n}',
+                'data': {'type': 'part', 'code': f'P-{n:03d}', 'group': group, 'finish': finish,
+                         'colour': str(colour)}}
+
+    @classmethod
+    def _grouped(cls, prefix):
+        groups = {}
+        for group, n, title, finish in cls._parts():
+            groups.setdefault(group, []).append(cls._part_node(prefix, group, n, title, finish))
+        return [{'title': group, 'key': f'{prefix}_{group.lower()}', 'folder': True,
+                 'data': {'type': 'group', 'code': '', 'group': '', 'finish': '', 'colour': ''},
+                 'children': children}
+                for group, children in groups.items()]
+
+    @classmethod
+    def _flat(cls, prefix):
+        return [cls._part_node(prefix, group, n, title, finish) for group, n, title, finish in cls._parts()]
+
+    def _redraw(self, card_name):
+        # What a page does once it has changed a grid's rows: note where the reader is, then
+        # draw the card again. The commands run in order, so the note is taken from the grid
+        # the reader is looking at before the new one replaces it.
+        self.add_command('treegrid_snapshot_state', card=card_name)
+        self.rebuild_cards()
+        return self.command_response('html', selector=f'#{card_name}_slot', html=self.cards[card_name].render())
+
+    def _add(self, keys_json):
+        import json
+        keys = json.loads(keys_json or '[]')
+        self.add_command(toast_commands(header=f'Add {len(keys)} row(s)', text=', '.join(keys)))
+        return self.command_response()
+
+    def button_kept_tree_redraw(self, **kwargs):
+        return self._redraw('kept_tree')
+
+    def button_kept_paged_redraw(self, **kwargs):
+        return self._redraw('kept_paged')
+
+    def button_kept_tree_add(self, **kwargs):
+        return self._add(kwargs.get('selected_keys'))
+
+    def button_kept_paged_add(self, **kwargs):
+        return self._add(kwargs.get('selected_keys'))
+
+
 class TreegridAdvancedExample(MainMenu, CardMixin, TemplateView):
     """Context menu with MenuItems, resizable columns, and dynamic add/remove nodes."""
     template_name = 'cards_examples/cards.html'

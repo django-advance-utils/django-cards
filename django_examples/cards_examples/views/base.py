@@ -47,6 +47,7 @@ class MainMenu(AjaxHelpers, MenuMixin):
                 ('cards_examples:treegrid_toolbar_slots', 'Toolbar Slots'),
                 ('cards_examples:treegrid_escaped_text', 'Escaped Text'),
                 ('cards_examples:treegrid_filtered_select', 'Filtered Select'),
+                ('cards_examples:treegrid_keeps_place', 'Keeps Place'),
                 ('cards_examples:treegrid_group_rows', 'Group Rows'),
             )),
             MenuItem(menu_display='Accordion', dropdown=(
