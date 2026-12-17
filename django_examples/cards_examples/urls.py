@@ -28,6 +28,7 @@ from cards_examples.views.treegrid import (
     TreegridToolbarSlotsExample,
     TreegridEscapedTextExample,
     TreegridFilteredSelectExample,
+    TreegridKeepsPlaceExample,
     TreegridGroupRowsExample,
 )
 from cards_examples.views.panel_layout import (
@@ -112,6 +113,7 @@ urlpatterns = [
     path('treegrid/toolbar-slots/', TreegridToolbarSlotsExample.as_view(), name='treegrid_toolbar_slots'),
     path('treegrid/escaped-text/', TreegridEscapedTextExample.as_view(), name='treegrid_escaped_text'),
     path('treegrid/filtered-select/', TreegridFilteredSelectExample.as_view(), name='treegrid_filtered_select'),
+    path('treegrid/keeps-place/', TreegridKeepsPlaceExample.as_view(), name='treegrid_keeps_place'),
     path('treegrid/group-rows/', TreegridGroupRowsExample.as_view(), name='treegrid_group_rows'),
 
     path('panel-layout/sidebar/', PanelLayoutSidebarExample.as_view(), name='panel_sidebar'),

@@ -2791,7 +2791,12 @@ self.add_treegrid_card(
 - All values are checked (shown) by default.
 - Click **All** in a filter block header to re-check every value in that block.
 - Works in both paginated and non-paginated modes.
-- In paginated mode the panel filters combine with the toolbar search box — both must match for a row to appear.
+- The panel, the column filters and the toolbar search box combine: a row is shown only while it
+  passes all three, and changing or clearing one leaves the other two in force. A paged grid's
+  search matches every value a row holds; a grid that is not paged searches the node title and
+  marks the match in it. **Since 1.9.15**; before, a grid that is not paged filtered by whichever
+  of the three was used last, and a paged grid's column filters ignored the other two -- clearing
+  them dropped the panel and the search while their controls still showed them.
 
 ### Titles and `html` Columns Are Markup
 
@@ -2932,7 +2937,8 @@ return self.treegrid_reload_response(card_name)
 ```
 
 ### Remembering State
-If `ajax_helpers` are being used inside a project, the treegrid state can be remembered when reloading the tree. For example:
+If `ajax_helpers` are being used inside a project, the treegrid state can be remembered when the card is drawn again
+-- after the rows behind it have changed, say -- so the reader keeps their place. For example:
 
 ```python
 class SomeView:
@@ -2949,9 +2955,18 @@ class SomeView:
 
 
 ```
+`treegrid_snapshot_state` notes where the reader is, and the grid that replaces the card puts it back: the rows
+opened, the rows ticked, the row picked, the scroll position, the side-panel facets, each column filter's value, the
+search, and on a paginated grid the page and the rows ticked on every page. Since 1.9.15; before, only the first four
+were kept, and a paginated grid's rows came back ticked but uncounted, so the "N selected" count read nothing and a
+`needs_selection` button stayed disabled. The commands run in turn, so the snapshot is taken from the grid on screen
+before the new one replaces it. Where the new rows differ, a select filter's value the column no longer offers is
+let go, a paginated grid goes to its last page if the one it was on is gone, and a static grid lets go of ticked
+keys its rows no longer hold (rows the server sends, ajax or url, keep theirs for the server to check).
+
 NOTES: 
 - This does not work with lazy treegrids, only static data treegrids. For lazy, the `self.add_command('reload_treegrid', card=card_name)` command can be used.
-- This also does not work with paginated treegrids currently. 
+- The command is registered by the first treegrid the page draws, so it needs a treegrid on the page.
 
 ### Several Treegrids on One Page
 
