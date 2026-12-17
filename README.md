@@ -2960,9 +2960,13 @@ opened, the rows ticked, the row picked, the scroll position, the side-panel fac
 search, and on a paginated grid the page and the rows ticked on every page. Since 1.9.15; before, only the first four
 were kept, and a paginated grid's rows came back ticked but uncounted, so the "N selected" count read nothing and a
 `needs_selection` button stayed disabled. The commands run in turn, so the snapshot is taken from the grid on screen
-before the new one replaces it. Where the new rows differ, a select filter's value the column no longer offers is
-let go, a paginated grid goes to its last page if the one it was on is gone, and a static grid lets go of ticked
-keys its rows no longer hold (rows the server sends, ajax or url, keep theirs for the server to check).
+before the new one replaces it. A column filter goes back under the column it filtered, by the column's field, even
+where a column was added or moved. Where the new rows differ, a select filter's value the column no longer offers is
+let go, and so is a hidden facet value no row holds (where the grid holds every row: static data, or paginated in
+memory); a paginated grid goes to its last page if the one it was on is gone, and a static grid lets go of ticked
+keys its rows no longer hold (rows the server sends, ajax or url, keep theirs for the server to check). A grid that is
+a form field keeps the edits, reorders and moves its field holds, and `treegrid_expand_all` opens the rows of the page
+put back.
 
 NOTES: 
 - This does not work with lazy treegrids, only static data treegrids. For lazy, the `self.add_command('reload_treegrid', card=card_name)` command can be used.

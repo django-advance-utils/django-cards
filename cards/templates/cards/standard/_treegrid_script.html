@@ -58,6 +58,36 @@ window._treegridInit = window._treegridInit || function(CFG) {
     // Keys to pre-select on load (from DEFAULT_SELECTED or restored from existing field value).
     // Also used to re-apply selections when lazy children are loaded.
     var _ffSelectedKeys = {};
+    // The form field's edits, reorders and moves, read back into the grid's own state: from a form
+    // drawn again after a validation error, or a card the server drew again. Returns what the field
+    // held, for the rows it had ticked.
+    function _readFormField() {
+        var existingVal = $('[name="' + FORM_FIELD + '"]').val();
+        var parsedField = null;
+        if (existingVal) {
+            try {
+                parsedField = JSON.parse(existingVal);
+                // Restore edits keyed by "nodeKey:field"
+                if (parsedField.edits && Array.isArray(parsedField.edits)) {
+                    parsedField.edits.forEach(function(edit) {
+                        _ffEdits[edit.key + ':' + edit.field] = edit;
+                    });
+                }
+                // Restore reorders keyed by parent key
+                if (parsedField.reorders && Array.isArray(parsedField.reorders)) {
+                    parsedField.reorders.forEach(function(reorder) {
+                        _ffReorders[reorder.parent_key || '__root__'] = reorder;
+                    });
+                }
+                // Restore drag-drop moves (ordered list)
+                if (parsedField.moves && Array.isArray(parsedField.moves)) {
+                    _ffMoves = parsedField.moves;
+                }
+            } catch (e) {}
+        }
+        return parsedField;
+    }
+
     function _writeFormField() {
         if (!FORM_FIELD) return;
         var state = {
@@ -179,7 +209,7 @@ window._treegridInit = window._treegridInit || function(CFG) {
         var columns = {};
         $('#' + CARD_CODE + '_table .treegrid-col-filter').each(function() {
             var val = $(this).val();
-            if (val) columns[$(this).data('col-idx')] = val;
+            if (val) columns[_columnKey($(this).data('col-idx'))] = val;
         });
         return {
             facets: $.extend(true, {}, _jsFilterActive),
@@ -1258,11 +1288,18 @@ window._treegridInit = window._treegridInit || function(CFG) {
 
     // Putting a snapshot back (see "Restore state captured before a rebuild" in init).
 
+    // A column filter is kept by the field its column shows, so a redraw that adds, drops or moves
+    // a column puts it back under the same heading. A column with no field is kept by its place.
+    function _columnKey(idx) {
+        var col = COLUMNS[idx];
+        return col && col.field ? 'field:' + col.field : 'index:' + idx;
+    }
+
     // A select is given a value only while it still offers it; one it no longer offers is let go.
     function _restoreColumnFilters(columns) {
         $('#' + CARD_CODE + '_table .treegrid-col-filter').each(function() {
             var $el = $(this);
-            var val = columns[$el.data('col-idx')];
+            var val = columns[_columnKey($el.data('col-idx'))];
             if (val == null) return;
             if ($el.is('select') && !$el.find('option').filter(function() { return this.value === val; }).length) return;
             $el.val(val);
@@ -1283,6 +1320,24 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 $input.val('');
                 $(this).find('.treegrid-html-filter-label').html('&nbsp;');
             }
+        });
+    }
+
+    // A facet value hidden before the redraw that no row holds now has no checkbox to show it
+    // hidden, and would go on filtering the grid with nothing to say so: it is let go. Only where
+    // the grid holds every row: a lazy grid's rows not yet loaded may hold it.
+    function _dropUnofferedFacets() {
+        if (DATA_MODE !== 'static' && !(PAGINATION && _allNodes.length)) return;
+        var $panel = $('#' + CARD_CODE + '_js_filter_panel');
+        if (!$panel.length) return;
+        Object.keys(_jsFilterActive).forEach(function(field) {
+            var offered = {};
+            $panel.find('.treegrid-js-filter-block[data-field="' + field + '"] input[type="checkbox"]').each(function() {
+                offered[$(this).val()] = true;
+            });
+            Object.keys(_jsFilterActive[field]).forEach(function(v) {
+                if (!offered[v]) delete _jsFilterActive[field][v];
+            });
         });
     }
 
@@ -1387,14 +1442,15 @@ window._treegridInit = window._treegridInit || function(CFG) {
                 var saved = window._treegridState[CARD_CODE];
                 if (saved) delete window._treegridState[CARD_CODE];
                 var place = saved && saved.place;
+                // A form field's edits, reorders and moves are read back first: a row ticked with
+                // events below writes the field, over what it held.
+                var parsedField = FORM_FIELD ? _readFormField() : null;
                 if (place) _jsFilterActive = $.extend(true, {}, place.facets);
                 buildJsFilters();
+                if (place) _dropUnofferedFacets();
                 _populateAutoFilters();
                 if (place) _restoreColumnFilters(place.columns || {});
                 _populateHtmlFilters();
-                if (EXPAND_ALL) {
-                    data.tree.expandAll(true);
-                }
                 if (place) {
                     _dropUnofferedHtmlFilters();
                     _searchTerm = place.search || '';
@@ -1410,6 +1466,11 @@ window._treegridInit = window._treegridInit || function(CFG) {
                         var lastPage = Math.max(1, Math.ceil(_activeNodes().length / _pageSize));
                         _loadPage(Math.min(Math.max(1, parseInt(place.page, 10) || 1), lastPage));
                     }
+                }
+                // Every row opened once the rows are those the grid goes on with: a paged grid's
+                // page, loaded afresh above, comes in closed.
+                if (EXPAND_ALL) {
+                    data.tree.expandAll(true);
                 }
                 if (saved) {
                     saved.expanded.forEach(function (k) {
@@ -1453,32 +1514,8 @@ window._treegridInit = window._treegridInit || function(CFG) {
                     }
                 }
                 if (FORM_FIELD) {
-                    // Restore edits/reorders/selections from existing field value
-                    // (e.g. re-rendering after a form validation error).
-                    var existingVal = $('[name="' + FORM_FIELD + '"]').val();
-                    var parsedField = null;
-                    if (existingVal) {
-                        try {
-                            parsedField = JSON.parse(existingVal);
-                            // Restore edits keyed by "nodeKey:field"
-                            if (parsedField.edits && Array.isArray(parsedField.edits)) {
-                                parsedField.edits.forEach(function(edit) {
-                                    _ffEdits[edit.key + ':' + edit.field] = edit;
-                                });
-                            }
-                            // Restore reorders keyed by parent key
-                            if (parsedField.reorders && Array.isArray(parsedField.reorders)) {
-                                parsedField.reorders.forEach(function(reorder) {
-                                    _ffReorders[reorder.parent_key || '__root__'] = reorder;
-                                });
-                            }
-                            // Restore drag-drop moves (ordered list)
-                            if (parsedField.moves && Array.isArray(parsedField.moves)) {
-                                _ffMoves = parsedField.moves;
-                            }
-                        } catch (e) {}
-                    }
-                    // Re-apply edits visually to already-loaded nodes
+                    // What the field held (read back at the top: e.g. a form drawn again after a
+                    // validation error). Re-apply edits visually to already-loaded nodes
                     if (Object.keys(_ffEdits).length > 0) {
                         var editsByNode = {};
                         Object.values(_ffEdits).forEach(function(edit) {

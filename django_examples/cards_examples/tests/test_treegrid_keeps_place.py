@@ -112,9 +112,9 @@ class TestTheSnapshotKeepsThePlace(TestCase):
         body = _function(self.script, '_snapshotState')
         # A copy: the facets are an object of objects, and the grid goes on changing them.
         self.assertIn('facets: $.extend(true, {}, _jsFilterActive),', body)
-        # Each column filter's value, by the column it filters.
+        # Each column filter's value, by the field of the column it filters.
         self.assertIn("$('#' + CARD_CODE + '_table .treegrid-col-filter').each(", body)
-        self.assertIn("if (val) columns[$(this).data('col-idx')] = val;", body)
+        self.assertIn("if (val) columns[_columnKey($(this).data('col-idx'))] = val;", body)
         self.assertIn('columns: columns,', body)
         # The search in force, not whatever is half typed in the box.
         self.assertIn('search: _searchTerm,', body)
@@ -180,6 +180,26 @@ class TestInitPutsThePlaceBack(TestCase):
         self.assertLess(last_page, page)
         # All before the rows opened, ticked and picked, which are on the page loaded.
         self.assertLess(page, self._at('saved.expanded.forEach('))
+
+    def test_the_form_field_is_read_back_before_a_row_is_ticked(self):
+        """A row ticked with events writes the field: read after, the edits, reorders and moves it held were lost."""
+        read = self._at('var parsedField = FORM_FIELD ? _readFormField() : null;')
+        for tick in ('_applyFilters();', '_loadPage(Math.min(', 'ticks.forEach(function (k) {'):
+            self.assertLess(read, self._at(tick))
+        self.assertNotIn('JSON.parse', self.init)
+        body = _function(_shared_script(), '_readFormField')
+        for kept in ('_ffEdits[edit.key', '_ffReorders[reorder.parent_key', '_ffMoves = parsedField.moves;'):
+            self.assertIn(kept, body)
+
+    def test_expand_all_opens_the_rows_of_the_page_put_back(self):
+        """A paged grid's page is loaded afresh, its rows closed: opened before it, they were closed again."""
+        self.assertEqual(self.init.count('data.tree.expandAll(true);'), 1)
+        self.assertLess(self._at('_loadPage(Math.min('), self._at('data.tree.expandAll(true);'))
+        self.assertLess(self._at('data.tree.expandAll(true);'), self._at('saved.expanded.forEach('))
+
+    def test_a_hidden_facet_value_no_row_holds_is_let_go_before_the_filters_apply(self):
+        self.assertLess(self._at('buildJsFilters();'), self._at('if (place) _dropUnofferedFacets();'))
+        self.assertLess(self._at('if (place) _dropUnofferedFacets();'), self._at('var restored = _filterState();'))
 
     def test_only_a_grid_paged_in_memory_is_put_back_on_its_page(self):
         """A grid of url data holds no rows in memory, and loading a page of them would empty it."""
@@ -296,7 +316,7 @@ NODE_FUNCTIONS = (
     '_isMarkupColumn', '_htmlFilterKey', '_activeNodes', '_nodeMatchesGlobal', '_nodeMatchesColFilters',
     '_applyPaginatedFilter', '_clearPaginatedFilter', '_getNodeFieldValue', '_nodeMatchesJsFilters',
     '_hasActiveJsFilters', '_filterState', '_nodePassesFilters', '_applyFilters', '_staticKeys',
-    '_restorePagedSelection', '_snapshotState',
+    '_restorePagedSelection', '_snapshotState', '_columnKey', '_restoreColumnFilters', '_dropUnofferedFacets',
 )
 
 NODE_HARNESS = r"""
@@ -339,6 +359,8 @@ function grid(paged) {
         _currentPage: 3, _pageSize: 2,
         // The page: the header's controls, the match count, the tree fancytree keeps.
         controls: [], matchesText: null, loaded: [], highlighted: [], filtered: null, cleared: 0,
+        // The facet panel: the values each field's block has a checkbox for.
+        offered: {},
         Object: Object, String: String, parseInt: parseInt,
     };
     ctx.updateInfo = function() {};
@@ -359,11 +381,24 @@ function grid(paged) {
         clearFilter: function() { ctx.filtered = null; ctx.cleared++; },
     };
     const $ = function(what) {
+        // A column filter: a text box, or a select when it has options.
         if (what && what.colIdx !== undefined) {
-            return {val: () => what.value, data: () => what.colIdx};
+            return {
+                val: v => v === undefined ? what.value : (what.value = v),
+                data: () => what.colIdx,
+                is: selector => selector === 'select' && Array.isArray(what.options),
+                find: () => ({filter: fn => ({length: (what.options || []).filter(o => fn.call({value: o})).length})}),
+            };
         }
+        if (what && what.checkbox !== undefined) return {val: () => what.checkbox};
         if (String(what).endsWith('.treegrid-col-filter')) {
             return {each: fn => ctx.controls.forEach(c => fn.call(c))};
+        }
+        if (String(what).endsWith('_js_filter_panel')) {
+            return {length: 1, find: function(selector) {
+                const field = /data-field="([^"]*)"/.exec(selector)[1];
+                return {each: fn => (ctx.offered[field] || []).forEach(v => fn.call({checkbox: v}))};
+            }};
         }
         if (String(what).endsWith('_matches')) {
             return {text: t => { ctx.matchesText = t; }};
@@ -431,6 +466,37 @@ for (const paged of [true, false]) {
     g._jsFilterActive.finish.Zinc = true;
     g._pagedSelectedKeys.r3 = true;
     out.snapshot = snap;
+}
+
+// The column filters put back under the column each filtered, wherever it is now: a select's
+// value only while the select offers it.
+for (const offered of [false, true]) {
+    const before = grid(true);
+    before.controls = [{colIdx: 0, value: 'Hinge'}, {colIdx: 2, value: 'Chrome', options: ['', 'Brass', 'Chrome']}];
+    const columns = before._snapshotState().columns;
+    const after = grid(true);
+    after.COLUMNS = [{field: 'finish'}, {field: 'code'}, {field: 'title'}];
+    after.controls = [
+        {colIdx: 0, value: '', options: offered ? ['', 'Brass', 'Chrome'] : ['', 'Brass']},
+        {colIdx: 1, value: ''}, {colIdx: 2, value: ''},
+    ];
+    after._restoreColumnFilters(columns);
+    out[offered ? 'columns_moved_offered' : 'columns_moved'] = after.controls.map(c => c.value);
+}
+
+// A hidden facet value no row holds now is let go; a lazy grid, whose rows are not all loaded, keeps it.
+{
+    const g = grid(true);
+    g._jsFilterActive = {finish: {Zinc: true, Brass: true}};
+    g.offered = {finish: ['Brass', 'Chrome']};
+    g._dropUnofferedFacets();
+    out.facets_kept = g._jsFilterActive;
+    const lazy = grid(false);
+    lazy.DATA_MODE = 'ajax';
+    lazy._jsFilterActive = {finish: {Zinc: true}};
+    lazy.offered = {finish: ['Brass']};
+    lazy._dropUnofferedFacets();
+    out.facets_lazy = lazy._jsFilterActive;
 }
 
 // The paged selection put back: keys the rows no longer hold go, unless the server sends the rows.
@@ -515,12 +581,23 @@ class TestTheComposedFilterInNode(TestCase):
     def test_the_snapshot_is_a_copy_of_every_piece(self):
         self.assertEqual(self.results['snapshot'], {
             'facets': {'finish': {'Brass': True}},
-            'columns': {'0': 'Hinge'},
+            'columns': {'field:title': 'Hinge'},
             'search': '100',
             'page': 3,
             'pagedSelected': {'r2': True},
             'childSelectionCounts': {'r6': 1},
         })
+
+    def test_a_column_filter_goes_back_under_the_column_it_filtered(self):
+        """The title column moved last: its filter follows it. The finish select now first offers no Chrome."""
+        self.assertEqual(self.results['columns_moved'], ['', '', 'Hinge'])
+        self.assertEqual(self.results['columns_moved_offered'], ['Chrome', '', 'Hinge'])
+
+    def test_a_hidden_facet_value_no_row_holds_is_let_go(self):
+        self.assertEqual(self.results['facets_kept'], {'finish': {'Brass': True}})
+
+    def test_a_lazy_grid_keeps_a_hidden_facet_value_its_loaded_rows_lack(self):
+        self.assertEqual(self.results['facets_lazy'], {'finish': {'Zinc': True}})
 
     def test_a_restored_selection_drops_keys_the_grids_own_rows_no_longer_hold(self):
         """Rows' rows count: a child ticked on its own is kept."""
